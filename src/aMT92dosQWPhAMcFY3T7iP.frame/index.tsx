@@ -1,0 +1,114 @@
+import React, { useEffect, useState } from 'react'
+import { Eye, EyeOff, Loader2, Play, AlertCircle } from 'lucide-react'
+import { IMG, type Nav } from '../shared/sinema/data'
+
+type Props = Partial<typeof args> & { onNav?: Nav; onAuthed?: (admin: boolean) => void }
+
+export default function LoginRegister(props: Props) {
+  const { mode: initialMode, state, onNav, onAuthed } = { ...args, ...props }
+  const [mode, setMode] = useState(initialMode)
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState(initialMode === 'login' ? 'aline@sinema.rw' : '')
+  const [pw, setPw] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(state === 'loading')
+  const [error, setError] = useState(state === 'error' ? 'That email and password don’t match an account.' : '')
+
+  useEffect(() => setMode(initialMode), [initialMode])
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    if (mode === 'register' && name.trim().length < 2) return setError('Enter your full name.')
+    if (!/^\S+@\S+\.\S+$/.test(email)) return setError('Enter a valid email address.')
+    if (pw.length < 8) return setError('Password must be at least 8 characters.')
+    setBusy(true)
+    setTimeout(() => {
+      setBusy(false)
+      onAuthed?.(email.startsWith('admin'))
+    }, 700)
+  }
+
+  return (
+    <div className="relative min-h-full overflow-hidden bg-ink text-white">
+      <img src={IMG.ironSavanna} alt="" className="absolute inset-0 h-full w-full object-cover opacity-35" />
+      <div className="absolute inset-0 bg-ink/60" />
+
+      <div className="relative flex min-h-[900px] flex-col px-4 py-6 sm:px-10">
+        <button onClick={() => onNav?.({ to: 'home' })} className="flex w-fit items-center gap-2">
+          <span className="grid h-8 w-8 place-items-center rounded-md bg-red"><Play className="h-4 w-4 fill-white" /></span>
+          <span className="font-display text-[28px] leading-none tracking-wide">SIN<span className="text-red">EMA</span></span>
+        </button>
+
+        <div className="flex flex-1 items-center justify-center py-10">
+          <form onSubmit={submit} className="w-full max-w-md rounded-2xl bg-black/80 p-7 ring-1 ring-white/10 backdrop-blur sm:p-10">
+            <h1 className="text-3xl font-bold">{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
+            <p className="mt-2 text-sm text-muted">{mode === 'login' ? 'Log in to continue watching where you left off.' : 'Stream movies, series and Agasobanuye on every device.'}</p>
+
+            {error && (
+              <p role="alert" className="mt-5 flex items-start gap-2 rounded-lg bg-red/15 px-3 py-2.5 text-sm text-white ring-1 ring-red/40">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red" /> {error}
+              </p>
+            )}
+
+            <div className="mt-6 space-y-4">
+              {mode === 'register' && (
+                <Field label="Full name"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Aline Uwase" className={INPUT} /></Field>
+              )}
+              <Field label="Email"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={INPUT} /></Field>
+              <Field label="Password">
+                <div className="relative">
+                  <input type={show ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} placeholder="At least 8 characters" className={INPUT + ' pr-11'} />
+                  <button type="button" onClick={() => setShow((s) => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-white" aria-label="Toggle password">
+                    {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </Field>
+            </div>
+
+            {mode === 'login' && (
+              <div className="mt-4 flex items-center justify-between text-sm">
+                <label className="flex items-center gap-2 text-muted"><input type="checkbox" defaultChecked className="accent-[#e50914]" /> Remember me</label>
+                <button type="button" className="text-muted hover:text-white">Forgot password?</button>
+              </div>
+            )}
+
+            <button disabled={busy} className="mt-6 flex w-full items-center justify-center gap-2 rounded-lg bg-red py-3 font-semibold transition-colors duration-150 hover:bg-red-deep disabled:opacity-70">
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {busy ? (mode === 'login' ? 'Logging in…' : 'Creating account…') : mode === 'login' ? 'Log in' : 'Create account'}
+            </button>
+
+            <p className="mt-6 text-center text-sm text-muted">
+              {mode === 'login' ? 'New to SINEMA?' : 'Already have an account?'}{' '}
+              <button type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError('') }} className="font-semibold text-white hover:underline">
+                {mode === 'login' ? 'Register now' : 'Log in'}
+              </button>
+            </p>
+            <p className="mt-4 text-center text-xs text-dim">Tip: log in with an email starting with “admin” to open the Admin Dashboard.</p>
+          </form>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export const args = {
+  mode: 'login',
+  state: 'default',
+}
+
+export const argTypes = {
+  mode: { control: 'radio', options: ['login', 'register'] },
+  state: { control: 'radio', options: ['default', 'loading', 'error'] },
+}
+
+const INPUT = 'w-full rounded-lg border border-white/15 bg-white/5 px-4 py-3 text-sm placeholder:text-dim focus:border-white/50 focus:outline-none'
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-sm font-medium text-muted">{label}</span>
+      {children}
+    </label>
+  )
+}
