@@ -8,7 +8,7 @@ export default function LoginRegister(props: Props) {
   const { mode: initialMode, state, onNav, onAuthed } = { ...args, ...props }
   const [mode, setMode] = useState(initialMode)
   const [name, setName] = useState('')
-  const [email, setEmail] = useState(initialMode === 'login' ? 'aline@sinema.rw' : '')
+  const [email, setEmail] = useState(initialMode === 'login' ? 'manzi@m.agasobanuye.rw' : '')
   const [pw, setPw] = useState('')
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(state === 'loading')
@@ -37,7 +37,7 @@ export default function LoginRegister(props: Props) {
       <div className="relative flex min-h-[900px] flex-col px-4 py-6 sm:px-10">
         <button onClick={() => onNav?.({ to: 'home' })} className="flex w-fit items-center gap-2">
           <span className="grid h-8 w-8 place-items-center rounded-md bg-red"><Play className="h-4 w-4 fill-white" /></span>
-          <span className="font-display text-[28px] leading-none tracking-wide">SIN<span className="text-red">EMA</span></span>
+          <span className="font-display text-[28px] leading-none tracking-wide">M.AGASOBANUYE</span>
         </button>
 
         <div className="flex flex-1 items-center justify-center py-10">
@@ -79,12 +79,12 @@ export default function LoginRegister(props: Props) {
             </button>
 
             <p className="mt-6 text-center text-sm text-muted">
-              {mode === 'login' ? 'New to SINEMA?' : 'Already have an account?'}{' '}
+              {mode === 'login' ? 'New to M.AGASOBANUYE?' : 'Already have an account?'}{' '}
               <button type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError('') }} className="font-semibold text-white hover:underline">
                 {mode === 'login' ? 'Register now' : 'Log in'}
               </button>
             </p>
-            <p className="mt-4 text-center text-xs text-dim">Tip: log in with an email starting with “admin” to open the Admin Dashboard.</p>
+            <p className="mt-4 text-center text-xs text-dim">Tip: log in with an email for easy updation details with new trending movies.</p>
           </form>
         </div>
       </div>
