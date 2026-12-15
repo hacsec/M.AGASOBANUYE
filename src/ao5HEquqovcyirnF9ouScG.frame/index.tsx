@@ -4,7 +4,7 @@ import { Header } from '../shared/sinema/Header'
 import { Footer } from '../shared/sinema/Footer'
 import { MovieCard } from '../shared/sinema/MovieCard'
 import { CATEGORY_LABEL, type Nav } from '../shared/sinema/data'
-import { useCatalog, moviesInCategory } from '../shared/sinema/catalog'
+import { catalog, useCatalog, useCatalogStatus, moviesInCategory } from '../shared/sinema/catalog'
 
 type Props = Partial<typeof args> & { onNav?: Nav }
 
@@ -17,17 +17,23 @@ export default function Browse(props: Props) {
   const [page, setPage] = useState(1)
   const [showFilters, setShowFilters] = useState(false)
   const movies = useCatalog()
+  const catalogStatus = useCatalogStatus()
 
   useEffect(() => { setCat(category); setG(genre); setPage(1) }, [category, genre, query])
+  useEffect(() => {
+    void catalog.refreshPublic({
+      q: query,
+      genre: g || undefined,
+      year: year !== 'any' ? Number(year) : undefined,
+      category: cat,
+      sort: sort === 'newest' ? 'newest' : sort === 'rating' ? 'rating' : 'popular',
+    })
+  }, [cat, g, year, query, sort])
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase()
     let list = moviesInCategory(movies, cat)
-    if (g) list = list.filter((m) => m.genres.includes(g))
-    if (year !== 'any') list = list.filter((m) => String(m.year) === year)
-    if (q) list = list.filter((m) => [m.title, m.description, m.director, m.narrator ?? '', m.language ?? '', m.country ?? '', ...m.cast, ...m.genres].join(' ').toLowerCase().includes(q))
     return [...list].sort((a, b) => (sort === 'rating' ? b.rating - a.rating : sort === 'newest' ? b.year - a.year : b.views - a.views))
-  }, [movies, cat, g, year, query, sort])
+  }, [movies, cat, sort])
 
   const PER = 12
   const pages = Math.max(1, Math.ceil(results.length / PER))
@@ -81,7 +87,14 @@ export default function Browse(props: Props) {
           )}
         </div>
 
-        {shown.length === 0 ? (
+        {catalogStatus.loading ? (
+          <p role="status" className="py-24 text-center text-sm text-dim">Loading movies…</p>
+        ) : catalogStatus.error ? (
+          <div className="grid place-items-center py-24 text-center">
+            <p role="alert" className="text-sm text-red">{catalogStatus.error}</p>
+            <button onClick={() => void catalog.refreshPublic()} className="mt-4 rounded-full bg-red px-6 py-2.5 text-sm font-semibold">Try again</button>
+          </div>
+        ) : shown.length === 0 ? (
           <div className="grid place-items-center py-24 text-center">
             <SearchX className="h-12 w-12 text-dim" />
             <p className="mt-4 text-xl font-semibold">No titles match</p>

@@ -4,7 +4,7 @@ import { Header } from '../shared/sinema/Header'
 import { Footer } from '../shared/sinema/Footer'
 import { MovieCarousel } from '../shared/sinema/MovieCarousel'
 import { formatViews, type Nav } from '../shared/sinema/data'
-import { useCatalog, catalog, isPublic } from '../shared/sinema/catalog'
+import { useCatalog, useCatalogStatus, catalog, isPublic } from '../shared/sinema/catalog'
 
 type Props = Partial<typeof args> & {
   onNav?: Nav
@@ -15,19 +15,36 @@ type Props = Partial<typeof args> & {
 export default function MovieDetails(props: Props) {
   const { movieId, signedIn, isAdmin, onNav, watchlist, onToggleWatchlist } = { ...args, ...props }
   const movies = useCatalog()
+  const catalogStatus = useCatalogStatus()
   const m = catalog.byId(movieId)
-  const hidden = !isPublic(m)
+  const hidden = !m || !isPublic(m)
   const [localList, setLocalList] = useState<string[]>([])
   const list = watchlist ?? localList
-  const saved = list.includes(m.id)
-  const toggle = () => (onToggleWatchlist ? onToggleWatchlist(m.id) : setLocalList((l) => (l.includes(m.id) ? l.filter((x) => x !== m.id) : [...l, m.id])))
+  const saved = m ? list.includes(m.id) : false
+  const toggle = () => {
+    if (!m) return
+    if (onToggleWatchlist) onToggleWatchlist(m.id)
+    else setLocalList((current) => current.includes(m.id) ? current.filter((id) => id !== m.id) : [...current, m.id])
+  }
   const [fav, setFav] = useState(false)
   const [reviews, setReviews] = useState(REVIEWS)
   const [myRating, setMyRating] = useState(0)
   const [text, setText] = useState('')
   const [season, setSeason] = useState(1)
-  const similar = movies.filter((x) => isPublic(x) && x.id !== m.id && x.genres.some((g) => m.genres.includes(g)))
+  const similar = m ? movies.filter((x) => isPublic(x) && x.id !== m.id && x.genres.some((g) => m.genres.includes(g))) : []
 
+  if (!m) {
+    return (
+      <div className="min-h-full bg-ink text-white">
+        <Header active="" signedIn={signedIn} onNav={onNav} />
+        <div className="grid place-items-center px-4 py-32 text-center">
+          <p className="text-xl font-semibold">{catalogStatus.loading ? 'Loading movie…' : catalogStatus.error ? 'Movies are unavailable right now.' : 'Movie not found.'}</p>
+          {catalogStatus.error && <p role="alert" className="mt-2 text-sm text-dim">{catalogStatus.error}</p>}
+          <button onClick={() => onNav?.({ to: 'home' })} className="mt-6 rounded-full bg-red px-6 py-2.5 text-sm font-semibold hover:bg-red-deep">Back to Home</button>
+        </div>
+      </div>
+    )
+  }
   if (hidden && !isAdmin) {
     return (
       <div className="min-h-full bg-ink text-white">

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Eye, EyeOff, Loader2, MonitorPlay, Pencil, RotateCcw, Search, Trash2, X, AlertTriangle } from 'lucide-react'
 import { catalog, useCatalog } from '../../shared/sinema/catalog'
+import { removeMovie, updateMovieStatus } from '../../shared/sinema/api'
 import { formatBytes } from '../../shared/sinema/uploads'
 import { CATEGORY_LABEL, type Movie, type Nav } from '../../shared/sinema/data'
 
@@ -12,6 +13,7 @@ export function MovieManagement({ filter, onFilter, onEdit, onToast, onNav }: Pr
   const [q, setQ] = useState('')
   const [preview, setPreview] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Movie | null>(null)
+  const [actionError, setActionError] = useState('')
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: movies.length, published: 0, draft: 0, processing: 0, failed: 0 }
@@ -24,18 +26,46 @@ export function MovieManagement({ filter, onFilter, onEdit, onToast, onNav }: Pr
     .filter((m) => m.title.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
 
-  const publish = (m: Movie) => {
-    const err = catalog.publish(m.id)
-    onToast(err ?? `“${m.title}” is live on the homepage, in ${CATEGORY_LABEL[m.type]} and in search.`)
+  const publish = async (m: Movie) => {
+    setActionError('')
+    try {
+      catalog.upsert(await updateMovieStatus(m.id, 'publish'))
+      await catalog.refreshPublic()
+      await catalog.refreshAdmin()
+      onToast(`“${m.title}” is live on the homepage, in ${CATEGORY_LABEL[m.type]} and in search.`)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to publish this movie.')
+    }
   }
-  const unpublish = (m: Movie) => {
-    catalog.unpublish(m.id)
-    onToast(`“${m.title}” is hidden from viewers.`)
+  const unpublish = async (m: Movie) => {
+    setActionError('')
+    try {
+      catalog.upsert(await updateMovieStatus(m.id, 'unpublish'))
+      await catalog.refreshPublic()
+      await catalog.refreshAdmin()
+      onToast(`“${m.title}” is hidden from viewers.`)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to unpublish this movie.')
+    }
+  }
+  const deleteSelected = async () => {
+    if (!confirm) return
+    const movie = confirm
+    setActionError('')
+    try {
+      await removeMovie(movie.id)
+      await catalog.refreshAdmin()
+      onToast(`“${movie.title}” deleted.`)
+      setConfirm(null)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to delete this movie.')
+    }
   }
   const previewing = preview ? movies.find((m) => m.id === preview) : null
 
   return (
     <section>
+      {actionError && <p role="alert" className="mb-4 rounded-lg bg-red/15 px-3 py-2 text-sm text-white ring-1 ring-red/40">{actionError}</p>}
       <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-line">
         {TABS.map((t) => (
           <button key={t.key} onClick={() => onFilter(t.key)} className={`-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-3 pb-3 text-sm font-semibold ${filter === t.key ? 'border-red text-white' : 'border-transparent text-dim hover:text-white'}`}>
@@ -105,7 +135,7 @@ export function MovieManagement({ filter, onFilter, onEdit, onToast, onNav }: Pr
               <p className="mt-2 text-sm text-muted">This removes the movie, its reviews and watch history, and deletes its video, poster and banner from media storage. It can’t be undone.</p>
               <div className="mt-6 flex justify-end gap-3">
                 <button onClick={() => setConfirm(null)} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold">Keep it</button>
-                <button onClick={() => { catalog.remove(confirm.id); onToast(`“${confirm.title}” deleted.`); setConfirm(null) }} className="rounded-lg bg-red px-4 py-2 text-sm font-semibold hover:bg-red-deep">Delete movie</button>
+                <button onClick={() => void deleteSelected()} className="rounded-lg bg-red px-4 py-2 text-sm font-semibold hover:bg-red-deep">Delete movie</button>
               </div>
             </div>
           </Modal>

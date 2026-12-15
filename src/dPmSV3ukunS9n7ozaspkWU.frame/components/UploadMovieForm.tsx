@@ -3,7 +3,8 @@ import { motion } from 'framer-motion'
 import { AlertCircle, Loader2, X } from 'lucide-react'
 import { catalog } from '../../shared/sinema/catalog'
 import type { Movie } from '../../shared/sinema/data'
-import { findDuplicate, slugify, startProcessing, uploadFile, validateFile, type MediaKind, type UploadHandle } from '../../shared/sinema/uploads'
+import { deleteUploadedMedia, saveMovie } from '../../shared/sinema/api'
+import { findDuplicate, uploadFile, validateFile, type MediaKind, type UploadHandle } from '../../shared/sinema/uploads'
 import { DropZone, type Slot } from './DropZone'
 
 type Props = { movie: Movie | null; onClose: () => void; onDone: (message: string) => void }
@@ -20,6 +21,7 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
   const [busy, setBusy] = useState(false)
   const [banner, setBanner] = useState('')
   const handles = useRef<UploadHandle[]>([])
+  const cancelRequested = useRef(false)
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((s) => ({ ...s, [k]: v }))
@@ -64,61 +66,95 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
     setBanner('')
     if (!validate()) return setBanner('Some details are missing. Check the highlighted fields.')
     setBusy(true)
-
-    const id = movie?.id ?? `${slugify(f.title)}-${Date.now().toString(36).slice(-4)}`
-    const before = movie
-    const details = toMovie(f, id, movie, slots)
-    const videoChanging = !!slots.video.file
-    // 1. Row saved first as a draft with upload_status = uploading, inside a transaction server-side.
-    catalog.upsert({ ...details, published: videoChanging ? false : details.published, uploadStatus: videoChanging ? 'uploading' : details.uploadStatus })
-
-    // 2. Each selected file goes up in parallel, with live progress.
-    const pending = KINDS.filter((k) => slots[k].file)
-    handles.current = pending.map((k) => {
-      setSlot(k, { status: 'uploading', progress: 0 })
-      return uploadFile(k, slots[k].file!, (p) => setSlot(k, { progress: p }))
-    })
-
+    cancelRequested.current = false
+    const pending = KINDS.filter((kind) => slots[kind].file)
+    const uploadedAssets = new Map<string, { publicId: string; resourceType: 'image' | 'video' }>()
     try {
-      const results = await Promise.all(handles.current.map((h) => h.done))
-      const media: Partial<Movie> = {}
-      pending.forEach((k, i) => {
-        setSlot(k, { status: 'done', progress: 100 })
-        const url = results[i].url
-        if (k === 'video') media.videoUrl = url
-        if (k === 'trailer') media.trailerUrl = url
-        if (k === 'poster') media.poster = url
-        if (k === 'banner') media.backdrop = url
+      handles.current = pending.map((kind) => {
+        setSlot(kind, { status: 'uploading', progress: 0 })
+        return uploadFile(kind, slots[kind].file!, (progress) => setSlot(kind, { progress }))
       })
-      catalog.patch(id, media)
-      // 3. Provider processes the video; the movie only goes live once it is ready.
-      if (videoChanging) startProcessing(id, f.publication === 'publish')
-      else if (f.publication === 'publish') catalog.publish(id)
-      else catalog.unpublish(id)
+
+      const outcomes = await Promise.allSettled(handles.current.map((handle) => handle.done))
+      const failedUpload = outcomes.find((outcome) => outcome.status === 'rejected')
+      if (failedUpload?.status === 'rejected') throw failedUpload.reason
+      const uploads = new Map<MediaKind, Awaited<ReturnType<typeof uploadFile>['done']>>()
+      outcomes.forEach((outcome, index) => {
+        if (outcome.status === 'fulfilled') {
+          uploads.set(pending[index], outcome.value)
+          uploadedAssets.set(`${outcome.value.resourceType}:${outcome.value.publicId}`, {
+            publicId: outcome.value.publicId,
+            resourceType: outcome.value.resourceType,
+          })
+          setSlot(pending[index], { status: 'done', progress: 100 })
+        }
+      })
+
+      const mediaFor = (kind: MediaKind) => uploads.get(kind)
+      const sourceFile = slots.video.file
+        ? { name: slots.video.file.name, size: slots.video.file.size }
+        : movie?.sourceFile
+      const saved = await saveMovie({
+        title: f.title.trim(),
+        description: f.description.trim(),
+        year: f.year,
+        durationMinutes: f.minutes,
+        kind: f.kind,
+        region: f.region,
+        language: f.language,
+        country: f.country.trim(),
+        director: f.director.trim(),
+        narrator: f.region === 'agasobanuye' ? f.narrator.trim() : null,
+        cast: f.cast.split(',').map((name) => name.trim()).filter(Boolean),
+        subtitles: movie?.subtitles ?? [f.language],
+        ageRating: f.ageRating,
+        genres: f.genres,
+        accessType: f.accessType,
+        featured: f.featured,
+        publicationStatus: f.publication === 'publish' ? 'published' : 'draft',
+        poster: mediaFor('poster')?.url ?? movie?.poster ?? null,
+        posterPublicId: mediaFor('poster')?.publicId ?? movie?.posterPublicId ?? null,
+        backdrop: mediaFor('banner')?.url ?? movie?.backdrop ?? null,
+        backdropPublicId: mediaFor('banner')?.publicId ?? movie?.backdropPublicId ?? null,
+        videoUrl: mediaFor('video')?.url ?? movie?.videoUrl ?? null,
+        videoPublicId: mediaFor('video')?.publicId ?? movie?.videoPublicId ?? null,
+        trailerUrl: mediaFor('trailer')?.url ?? movie?.trailerUrl ?? null,
+        trailerPublicId: mediaFor('trailer')?.publicId ?? movie?.trailerPublicId ?? null,
+        sourceFile,
+      }, movie?.id)
+      catalog.upsert(saved)
       setBusy(false)
-      onDone(
-        videoChanging
-          ? f.publication === 'publish'
-            ? `“${f.title}” uploaded. It will go live automatically when processing finishes.`
-            : `“${f.title}” uploaded and processing. It is saved as a draft.`
-          : `“${f.title}” saved.`,
-      )
+      handles.current = []
+      onDone(`“${saved.title}” ${movie ? 'saved' : 'uploaded'} successfully.`)
     } catch (err) {
       setBusy(false)
-      if ((err as Error).message === 'cancelled') {
-        // Abandoned upload cleanup: drop the new row, or restore the old one.
-        if (isNew) catalog.remove(id)
-        else if (before) catalog.upsert(before)
-        KINDS.forEach((k) => slots[k].file && setSlot(k, { status: 'selected', progress: 0 }))
-        setBanner('Upload cancelled. Nothing was saved.')
-      } else {
-        catalog.patch(id, { uploadStatus: 'failed', failureReason: (err as Error).message })
-        setBanner('The upload failed. Your details are kept, so try again.')
-      }
+      const outcomes = await Promise.allSettled(handles.current.map((handle) => handle.done))
+      outcomes.forEach((outcome) => {
+        if (outcome.status === 'fulfilled') {
+          uploadedAssets.set(`${outcome.value.resourceType}:${outcome.value.publicId}`, {
+            publicId: outcome.value.publicId,
+            resourceType: outcome.value.resourceType,
+          })
+        }
+      })
+      const cleanupResults = await Promise.allSettled([...uploadedAssets.values()].map((asset) => deleteUploadedMedia(asset)))
+      const cleanupFailed = cleanupResults.some((result) => result.status === 'rejected')
+      cleanupResults.forEach((result) => {
+        if (result.status === 'rejected') console.error('Unable to clean up an uncommitted Cloudinary upload:', result.reason)
+      })
+      handles.current = []
+      KINDS.forEach((kind) => slots[kind].file && setSlot(kind, { status: 'selected', progress: 0 }))
+      const message = err instanceof Error ? err.message : 'Unexpected upload error.'
+      setBanner(cancelRequested.current
+        ? `Upload cancelled. No movie record was saved.${cleanupFailed ? ' Some uploaded media could not be removed; contact support.' : ''}`
+        : `Upload failed: ${message}${cleanupFailed ? ' Some uploaded media could not be removed; contact support.' : ''}`)
     }
   }
 
-  const cancelUpload = () => handles.current.forEach((h) => h.cancel())
+  const cancelUpload = () => {
+    cancelRequested.current = true
+    handles.current.forEach((handle) => handle.cancel())
+  }
   const overall = busy ? Math.round(KINDS.filter((k) => slots[k].file).reduce((s, k, _, a) => s + slots[k].progress / a.length, 0)) : 0
 
   return (
@@ -202,6 +238,13 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
                 </Field>
                 <Field label="Country" required error={errors.country}><input value={f.country} onChange={(e) => set('country', e.target.value)} className={IN} placeholder="Rwanda" disabled={busy} /></Field>
               </div>
+              <Field label="Access type" required>
+                <select value={f.accessType} onChange={(e) => set('accessType', e.target.value as typeof f.accessType)} className={IN} disabled={busy}>
+                  <option value="free">Free</option>
+                  <option value="rent">Rent</option>
+                  <option value="subscription">Subscription</option>
+                </select>
+              </Field>
               {f.region === 'agasobanuye' && (
                 <Field label="Narrator" required error={errors.narrator}><input value={f.narrator} onChange={(e) => set('narrator', e.target.value)} className={IN} placeholder="Who narrates it in Kinyarwanda" disabled={busy} /></Field>
               )}
@@ -275,40 +318,7 @@ function initial(m: Movie | null) {
     narrator: m?.narrator ?? '',
     featured: m?.featured ?? false,
     publication: (m?.published ? 'publish' : 'draft') as 'publish' | 'draft',
-  }
-}
-
-function toMovie(f: ReturnType<typeof initial>, id: string, prev: Movie | null, slots: Record<MediaKind, Slot>): Movie {
-  return {
-    id,
-    title: f.title.trim(),
-    description: f.description.trim(),
-    year: f.year,
-    duration: `${Math.floor(f.minutes / 60)}h ${String(f.minutes % 60).padStart(2, '0')}m`,
-    genres: f.genres,
-    language: f.language,
-    country: f.country.trim(),
-    director: f.director.trim(),
-    cast: f.cast.split(',').map((c) => c.trim()).filter(Boolean),
-    ageRating: f.ageRating,
-    kind: f.kind,
-    region: f.region,
-    type: f.kind === 'series' ? 'series' : f.region === 'international' ? 'movie' : f.region,
-    narrator: f.region === 'agasobanuye' ? f.narrator.trim() : undefined,
-    featured: f.featured,
-    poster: slots.poster.preview ?? prev?.poster ?? '',
-    backdrop: slots.banner.preview ?? prev?.backdrop ?? '',
-    rating: prev?.rating ?? 0,
-    views: prev?.views ?? 0,
-    subtitles: prev?.subtitles ?? [f.language],
-    published: prev?.published ?? false,
-    uploadStatus: prev?.uploadStatus ?? 'ready',
-    videoUrl: prev?.videoUrl,
-    trailerUrl: prev?.trailerUrl,
-    createdAt: prev?.createdAt ?? Date.now(),
-    publishedAt: prev?.publishedAt,
-    sourceFile: slots.video.file ? { name: slots.video.file.name, size: slots.video.file.size } : prev?.sourceFile,
-    failureReason: undefined,
+    accessType: m?.accessType ?? 'free',
   }
 }
 

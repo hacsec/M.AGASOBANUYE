@@ -17,42 +17,37 @@ const storage = multer.diskStorage({
   filename: (_req, file, callback) => callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
 })
 
-const upload = multer({
-  storage,
-  limits: {
-    fileSize: Number(process.env.CLOUDINARY_VIDEO_MAX_BYTES || 2 * 1024 ** 3),
-    files: 1,
-  },
-  fileFilter: (req, file, callback) => {
-    const kind = req.query.kind
-    const isVideo = kind === 'video' || kind === 'trailer'
-    const allowed = isVideo
-      ? videoTypes.has(file.mimetype) && videoExtensions.has(path.extname(file.originalname).toLowerCase())
-      : ['poster', 'banner'].includes(kind) &&
-        imageTypes.has(file.mimetype) &&
-        imageExtensions.has(path.extname(file.originalname).toLowerCase())
-    if (!allowed) return callback(new Error('Unsupported media type or extension for this upload kind.'))
-
-    const imageLimit = Number(process.env.CLOUDINARY_IMAGE_MAX_BYTES || 15 * 1024 ** 2)
-    const videoLimit = Number(process.env.CLOUDINARY_VIDEO_MAX_BYTES || 2 * 1024 ** 3)
-    req.uploadKind = kind
-    req.uploadLimit = isVideo ? videoLimit : imageLimit
-    callback(null, true)
-  },
-})
+function fileFilter(req, file, callback) {
+  const isVideo = req.uploadKind === 'video' || req.uploadKind === 'trailer'
+  const allowed = isVideo
+    ? videoTypes.has(file.mimetype) && videoExtensions.has(path.extname(file.originalname).toLowerCase())
+    : imageTypes.has(file.mimetype) && imageExtensions.has(path.extname(file.originalname).toLowerCase())
+  if (!allowed) {
+    const error = new Error('Unsupported media type or extension for this upload kind.')
+    error.status = 415
+    return callback(error)
+  }
+  callback(null, true)
+}
 
 export function receiveUpload(req, res, next) {
-  upload.single('file')(req, res, (error) => {
+  const kind = req.query.kind
+  if (!['video', 'trailer', 'poster', 'banner'].includes(kind)) {
+    return res.status(422).json({ error: 'Choose a valid upload kind.' })
+  }
+  req.uploadKind = kind
+  req.uploadLimit = ['video', 'trailer'].includes(kind)
+    ? Number(process.env.CLOUDINARY_VIDEO_MAX_BYTES || 2 * 1024 ** 3)
+    : Number(process.env.CLOUDINARY_IMAGE_MAX_BYTES || 15 * 1024 ** 2)
+  if (!Number.isSafeInteger(req.uploadLimit) || req.uploadLimit <= 0) {
+    return next(new Error('The configured upload size limit is invalid.'))
+  }
+  multer({
+    storage,
+    limits: { fileSize: req.uploadLimit, files: 1 },
+    fileFilter,
+  }).single('file')(req, res, (error) => {
     if (error) return next(error)
-    if (req.file && req.file.size > req.uploadLimit) {
-      return import('node:fs/promises').then(({ unlink }) =>
-        unlink(req.file.path).finally(() => {
-          const tooLarge = new Error(`File exceeds the ${Math.floor(req.uploadLimit / 1024 / 1024)} MB limit.`)
-          tooLarge.status = 413
-          next(tooLarge)
-        }),
-      )
-    }
     next()
   })
 }

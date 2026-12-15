@@ -1,16 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Captions, Maximize, Pause, Play, RotateCcw, RotateCw, Settings, SkipForward, Volume2, VolumeX, Loader2 } from 'lucide-react'
-import type { Nav } from '../shared/sinema/data'
-import { useCatalog, catalog, isPublic } from '../shared/sinema/catalog'
+import type { Movie, Nav } from '../shared/sinema/data'
+import { useCatalog, useCatalogStatus, catalog, isPublic } from '../shared/sinema/catalog'
 
 type Props = Partial<typeof args> & { onNav?: Nav }
 
 export default function Watch(props: Props) {
   const { movieId, state, onNav } = { ...args, ...props }
   const movies = useCatalog()
+  const catalogStatus = useCatalogStatus()
   const MOVIES = movies.filter(isPublic)
-  const m = catalog.byId(movieId)
+  const found = catalog.byId(movieId)
+  const m = found ?? EMPTY_MOVIE
   const video = useRef<HTMLVideoElement>(null)
   const [videoDur, setVideoDur] = useState<number | null>(null)
   const total = videoDur ?? parseDuration(m.duration)
@@ -46,6 +48,18 @@ export default function Watch(props: Props) {
       video.current.muted = muted
     }
   }, [volume, muted])
+
+  if (!found) {
+    return (
+      <div className="grid min-h-full place-items-center bg-black px-4 text-center text-white">
+        <div>
+          <p className="text-xl font-semibold">{catalogStatus.loading ? 'Loading movie…' : catalogStatus.error ? 'Movies are unavailable right now.' : 'Movie not found.'}</p>
+          {catalogStatus.error && <p role="alert" className="mt-2 text-sm text-muted">{catalogStatus.error}</p>}
+          <button onClick={() => onNav?.({ to: 'home' })} className="mt-5 rounded-full bg-red px-6 py-2.5 text-sm font-semibold">Back to home</button>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex min-h-full flex-col bg-black text-white">
@@ -192,4 +206,22 @@ function fmt(s: number) {
   const m = Math.floor((s % 3600) / 60)
   const sec = s % 60
   return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+}
+
+const EMPTY_MOVIE: Movie = {
+  id: '',
+  title: '',
+  year: 0,
+  rating: 0,
+  duration: '0m',
+  genres: [],
+  type: 'movie',
+  poster: '',
+  backdrop: '',
+  description: '',
+  cast: [],
+  director: '',
+  views: 0,
+  subtitles: [],
+  published: false,
 }

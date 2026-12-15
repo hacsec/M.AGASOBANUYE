@@ -11,7 +11,9 @@ const connection = await mysql.createConnection({
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD || '',
   multipleStatements: false,
-  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: true } : undefined,
+  ssl: process.env.DB_SSL?.toLowerCase() !== 'false'
+    ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
+    : undefined,
 })
 
 try {

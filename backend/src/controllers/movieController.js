@@ -5,8 +5,63 @@ import { getCloudinary } from '../config/cloudinary.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { cloudinaryAssets, getMovieById, hydrateMovies, replaceRelations } from '../services/movieService.js'
 
-const publicOnly = "publication_status = 'published' AND upload_status = 'ready' AND video_url IS NOT NULL"
+const publicOnly = [
+  "publication_status = 'published'",
+  "video_url IS NOT NULL",
+  "TRIM(video_url) <> ''",
+  "poster_url IS NOT NULL",
+  "TRIM(poster_url) <> ''",
+].join(' AND ')
 const allowedCategories = new Set(['international', 'african', 'agasobanuye'])
+
+export function buildPublicMovieFilter(query) {
+  const where = [publicOnly]
+  const params = []
+  if (query.q) {
+    where.push(`(
+      LOWER(m.title) LIKE LOWER(?) OR
+      LOWER(m.description) LIKE LOWER(?) OR
+      LOWER(m.director) LIKE LOWER(?) OR
+      LOWER(m.narrator) LIKE LOWER(?) OR
+      LOWER(COALESCE(CAST(m.cast_json AS CHAR), '')) LIKE LOWER(?) OR
+      LOWER(COALESCE(m.language, '')) LIKE LOWER(?) OR
+      LOWER(COALESCE(m.country, '')) LIKE LOWER(?)
+    )`)
+    const search = `%${String(query.q).trim().slice(0, 100)}%`
+    params.push(search, search, search, search, search, search, search)
+  }
+  if (query.genre) {
+    where.push('EXISTS (SELECT 1 FROM movie_genres mg JOIN genres g ON g.id = mg.genre_id WHERE mg.movie_id = m.id AND g.name = ?)')
+    params.push(String(query.genre).slice(0, 80))
+  }
+  if (query.language) {
+    where.push('m.language = ?')
+    params.push(String(query.language).slice(0, 80))
+  }
+  if (query.year) {
+    where.push('m.release_year = ?')
+    params.push(Number(query.year))
+  }
+  if (query.accessType) {
+    where.push('m.access_type = ?')
+    params.push(query.accessType)
+  }
+  if (query.category && query.category !== 'all') {
+    if (query.category === 'movie') where.push("m.type = 'movie'")
+    else if (query.category === 'series') where.push("m.type = 'series'")
+    else {
+      where.push('EXISTS (SELECT 1 FROM movie_categories mc JOIN categories c ON c.id = mc.category_id WHERE mc.movie_id = m.id AND c.slug = ?)')
+      params.push(query.category)
+    }
+  }
+  return { where: where.join(' AND '), params }
+}
+
+export function deriveUploadStatus(hasVideo, hasPoster) {
+  if (hasVideo && hasPoster) return 'ready'
+  if (hasVideo) return 'processing'
+  return 'uploading'
+}
 
 function requestError(res, req) {
   const errors = validationResult(req)
@@ -69,7 +124,7 @@ function fields(body, previous = {}) {
 
 async function queryMovies(where, params, sort, limit, offset) {
   const [countRows] = await pool.execute(`SELECT COUNT(*) AS total FROM movies m WHERE ${where}`, params)
-  const [rows] = await pool.execute(
+  const [rows] = await pool.query(
     `SELECT m.* FROM movies m WHERE ${where} ORDER BY ${sort} LIMIT ? OFFSET ?`,
     [...params, limit, offset],
   )
@@ -79,43 +134,13 @@ async function queryMovies(where, params, sort, limit, offset) {
 export const listPublicMovies = asyncHandler(async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1)
   const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 24))
-  const where = [publicOnly]
-  const params = []
-  if (req.query.q) {
-    where.push('(m.title LIKE ? OR m.description LIKE ? OR m.director LIKE ? OR m.narrator LIKE ?)')
-    const query = `%${String(req.query.q).slice(0, 100)}%`
-    params.push(query, query, query, query)
-  }
-  if (req.query.genre) {
-    where.push('EXISTS (SELECT 1 FROM movie_genres mg JOIN genres g ON g.id = mg.genre_id WHERE mg.movie_id = m.id AND g.name = ?)')
-    params.push(String(req.query.genre).slice(0, 80))
-  }
-  if (req.query.language) {
-    where.push('m.language = ?')
-    params.push(String(req.query.language).slice(0, 80))
-  }
-  if (req.query.year) {
-    where.push('m.release_year = ?')
-    params.push(Number(req.query.year))
-  }
-  if (req.query.accessType) {
-    where.push('m.access_type = ?')
-    params.push(req.query.accessType)
-  }
-  if (req.query.category && req.query.category !== 'all') {
-    if (req.query.category === 'movie') where.push("m.type = 'movie'")
-    else if (req.query.category === 'series') where.push("m.type = 'series'")
-    else {
-      where.push('EXISTS (SELECT 1 FROM movie_categories mc JOIN categories c ON c.id = mc.category_id WHERE mc.movie_id = m.id AND c.slug = ?)')
-      params.push(req.query.category)
-    }
-  }
+  const { where, params } = buildPublicMovieFilter(req.query)
   const order = req.query.sort === 'popular'
     ? 'm.views DESC, m.created_at DESC'
     : req.query.sort === 'rating'
       ? 'm.rating DESC, m.created_at DESC'
       : 'm.published_at DESC, m.created_at DESC'
-  const result = await queryMovies(where.join(' AND '), params, order, limit, (page - 1) * limit)
+  const result = await queryMovies(where, params, order, limit, (page - 1) * limit)
   res.json({ data: result.movies, pagination: { page, limit, total: result.total, pages: Math.ceil(result.total / limit) } })
 })
 
@@ -159,8 +184,15 @@ export const listAdminMovies = asyncHandler(async (req, res) => {
     params.push(req.query.uploadStatus)
   }
   if (req.query.q) {
-    where.push('title LIKE ?')
-    params.push(`%${String(req.query.q).slice(0, 100)}%`)
+    where.push(`(
+      LOWER(title) LIKE LOWER(?) OR
+      LOWER(description) LIKE LOWER(?) OR
+      LOWER(director) LIKE LOWER(?) OR
+      LOWER(narrator) LIKE LOWER(?) OR
+      LOWER(COALESCE(CAST(cast_json AS CHAR), '')) LIKE LOWER(?)
+    )`)
+    const query = `%${String(req.query.q).trim().slice(0, 100)}%`
+    params.push(query, query, query, query, query)
   }
   const result = await queryMovies(where.join(' AND '), params, 'm.created_at DESC', limit, (page - 1) * limit)
   res.json({ data: result.movies, pagination: { page, limit, total: result.total, pages: Math.ceil(result.total / limit) } })
@@ -173,13 +205,14 @@ export const getAdminMovie = asyncHandler(async (req, res) => {
 })
 
 async function saveMovie(connection, id, item, existing, publicationStatus) {
-  const ready = Boolean(item.videoUrl && item.videoPublicId)
-  if (publicationStatus === 'published' && (!ready || !item.posterUrl)) {
+  const hasPlayableVideo = Boolean(item.videoUrl?.trim())
+  const hasPoster = Boolean(item.posterUrl?.trim())
+  if (publicationStatus === 'published' && (!hasPlayableVideo || !hasPoster)) {
     const error = new Error('A movie needs an uploaded video and poster before it can be published.')
     error.status = 409
     throw error
   }
-  const uploadStatus = ready ? 'ready' : item.videoUrl ? 'processing' : existing?.uploadStatus || 'uploading'
+  const uploadStatus = deriveUploadStatus(hasPlayableVideo, hasPoster)
   const publishedAt = publicationStatus === 'published' ? (existing?.publishedAt || new Date()) : null
   const values = [
     item.title, item.description, item.releaseYear, item.durationMinutes, item.type, item.language,
@@ -192,7 +225,7 @@ async function saveMovie(connection, id, item, existing, publicationStatus) {
   if (existing) {
     await connection.execute(
       `UPDATE movies SET title=?, description=?, release_year=?, duration_minutes=?, type=?, language=?,
-       country=?, director=?, narrator=?, cast_json=?, subtitles_json=?, poster_url=?, poster_public_id=?,
+       country=?, director=?, narrator=?, cast_json=?, subtitles_json=?, age_rating=?, poster_url=?, poster_public_id=?,
        backdrop_url=?, backdrop_public_id=?, video_url=?, video_public_id=?, trailer_url=?, trailer_public_id=?,
        source_file_name=?, source_file_size=?, access_type=?, publication_status=?, upload_status=?,
        is_featured=?, published_at=? WHERE id=?`,
@@ -201,14 +234,27 @@ async function saveMovie(connection, id, item, existing, publicationStatus) {
   } else {
     await connection.execute(
       `INSERT INTO movies (title, description, release_year, duration_minutes, type, language, country, director,
-       narrator, cast_json, subtitles_json, poster_url, poster_public_id, backdrop_url, backdrop_public_id,
+       narrator, cast_json, subtitles_json, age_rating, poster_url, poster_public_id, backdrop_url, backdrop_public_id,
        video_url, video_public_id, trailer_url, trailer_public_id, source_file_name, source_file_size,
        access_type, publication_status, upload_status, is_featured, published_at, id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
       values,
     )
   }
   await replaceRelations(connection, id, item.genres, item.category)
+}
+
+async function ensureUniqueSourceFile(connection, id, item) {
+  if (!item.sourceFile?.name || !item.sourceFile?.size) return
+  const [rows] = await connection.execute(
+    'SELECT id FROM movies WHERE source_file_name = ? AND source_file_size = ? AND id <> ? LIMIT 1',
+    [item.sourceFile.name, item.sourceFile.size, id],
+  )
+  if (rows[0]) {
+    const error = new Error('This video file has already been uploaded.')
+    error.status = 409
+    throw error
+  }
 }
 
 export const createMovie = asyncHandler(async (req, res) => {
@@ -216,8 +262,14 @@ export const createMovie = asyncHandler(async (req, res) => {
   const id = randomUUID()
   const item = fields(req.body)
   const publication = req.body.publicationStatus === 'published' ? 'published' : 'draft'
-  await withTransaction((connection) => saveMovie(connection, id, item, null, publication))
-  res.status(201).json({ data: await getMovieById(id) })
+  const movie = await withTransaction(async (connection) => {
+    await ensureUniqueSourceFile(connection, id, item)
+    await saveMovie(connection, id, item, null, publication)
+    const saved = await getMovieById(id, connection)
+    if (!saved) throw new Error('Created movie could not be read before commit.')
+    return saved
+  })
+  res.status(201).json({ data: movie })
 })
 
 export const updateMovie = asyncHandler(async (req, res) => {
@@ -228,14 +280,24 @@ export const updateMovie = asyncHandler(async (req, res) => {
   const publication = req.body.publicationStatus === 'published' || (req.body.publicationStatus === undefined && existing.published)
     ? 'published'
     : 'draft'
-  await withTransaction((connection) => saveMovie(connection, existing.id, item, existing, publication))
-  res.json({ data: await getMovieById(existing.id) })
+  const movie = await withTransaction(async (connection) => {
+    await ensureUniqueSourceFile(connection, existing.id, item)
+    await saveMovie(connection, existing.id, item, existing, publication)
+    const saved = await getMovieById(existing.id, connection)
+    if (!saved) throw new Error('Updated movie could not be read before commit.')
+    return saved
+  })
+  res.json({ data: movie })
 })
 
 export const publishMovie = asyncHandler(async (req, res) => {
   const [result] = await pool.execute(
-    `UPDATE movies SET publication_status='published', published_at=COALESCE(published_at, CURRENT_TIMESTAMP)
-     WHERE id=? AND upload_status='ready' AND video_url IS NOT NULL AND poster_url IS NOT NULL`,
+    `UPDATE movies
+     SET publication_status='published',
+         upload_status='ready',
+         published_at=COALESCE(published_at, CURRENT_TIMESTAMP)
+     WHERE id=? AND video_url IS NOT NULL AND TRIM(video_url) <> ''
+       AND poster_url IS NOT NULL AND TRIM(poster_url) <> ''`,
     [req.params.id],
   )
   if (!result.affectedRows) {
@@ -248,8 +310,39 @@ export const publishMovie = asyncHandler(async (req, res) => {
 
 export const unpublishMovie = asyncHandler(async (req, res) => {
   const [result] = await pool.execute("UPDATE movies SET publication_status='draft', published_at=NULL WHERE id=?", [req.params.id])
-  if (!result.affectedRows) return res.status(404).json({ error: 'Movie not found.' })
+  if (!result.affectedRows && !(await getMovieById(req.params.id))) return res.status(404).json({ error: 'Movie not found.' })
   res.json({ data: await getMovieById(req.params.id) })
+})
+
+export const auditMovieVisibility = asyncHandler(async (_req, res) => {
+  const [rows] = await pool.execute(`
+    SELECT id, title, publication_status, upload_status, video_url, poster_url
+    FROM movies
+  `)
+  const report = rows.map((row) => {
+    const issues = []
+    const hasVideo = typeof row.video_url === 'string' && row.video_url.trim() !== ''
+    const hasPoster = typeof row.poster_url === 'string' && row.poster_url.trim() !== ''
+    if (row.publication_status === 'published' && !hasVideo) issues.push('missing_video_url')
+    if (row.publication_status === 'published' && !hasPoster) issues.push('missing_poster_url')
+    if (row.publication_status === 'published' && row.upload_status !== 'ready' && hasVideo && hasPoster) {
+      issues.push('published_with_non_ready_status')
+    }
+    if (row.publication_status === 'draft' && row.upload_status === 'ready' && hasVideo && hasPoster) {
+      issues.push('draft_with_ready_assets')
+    }
+    if (row.publication_status !== 'published' && row.upload_status === 'ready' && (!hasVideo || !hasPoster)) {
+      issues.push('inconsistent_unpublished_upload_status')
+    }
+    return issues.length ? { id: row.id, title: row.title, publicationStatus: row.publication_status, uploadStatus: row.upload_status, issues } : null
+  }).filter(Boolean)
+  res.json({
+    data: {
+      inspected: rows.length,
+      inconsistent: report.length,
+      records: report,
+    },
+  })
 })
 
 export const deleteMovie = asyncHandler(async (req, res) => {

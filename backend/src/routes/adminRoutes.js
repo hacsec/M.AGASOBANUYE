@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { body, param } from 'express-validator'
 import {
   createMovie,
+  auditMovieVisibility,
   deleteMovie,
   getAdminMovie,
   listAdminMovies,
@@ -42,6 +43,7 @@ router.use(authenticate, requireAdmin)
 router.get('/dashboard', asyncHandler(dashboard))
 router.get('/users', asyncHandler(listUsers))
 router.get('/movies', asyncHandler(listAdminMovies))
+router.get('/movies/audit/visibility', asyncHandler(auditMovieVisibility))
 router.post('/movies', movieValidation, asyncHandler(createMovie))
 router.get('/movies/:id', param('id').isUUID(), asyncHandler(getAdminMovie))
 router.put('/movies/:id', param('id').isUUID(), movieValidation, asyncHandler(updateMovie))

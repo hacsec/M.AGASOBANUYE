@@ -1,66 +1,81 @@
-# SINEMA
+# M.AGASOBANUYE
 
-SINEMA is a React and TypeScript movie-streaming website prototype built with Vite. This checkout contains the frontend and its in-browser movie/admin demonstration.
+M.AGASOBANUYE is a React/TypeScript movie platform with a Node.js/Express REST API. Movie records are stored in TiDB Cloud; uploaded video and image assets are stored in Cloudinary.
 
-> **Scope note:** This checkout does not contain a Node.js/Express backend, MySQL schema or migrations, JWT authentication, or Cloudinary integration. The upload flow is simulated in the browser and is not durable or suitable for production. The sign-in screen is a prototype, not real authentication. Do not deploy it as a production streaming or admin service.
+## Local development
 
-## Features in this checkout
-
-- Movie home, browse, details, watch, profile, and admin screens.
-- Movie management UI for draft, published, processing, and failed states.
-- Local file selection, drag-and-drop, validation, and simulated upload progress.
-- In-memory catalogue updates across screens during the current page session.
-- Responsive layouts and client-side movie filtering.
-
-## Technology
-
-- React 18
-- TypeScript
-- Vite
-- Tailwind CSS 4
-- React Router, Framer Motion, and Lucide icons
-
-## Project structure
-
-```text
-src/
-  * .frame/                    Screen components
-  dPmSV3ukunS9n7ozaspkWU.frame/ Admin dashboard and upload UI
-  shared/sinema/                Shared screens, movie data, and client helpers
-  pZ8uLts2NEAX5GZBNPLxCo.prototype/ App entry and global styles
-index.html
-vite.config.ts
-package.json
-```
-
-## Requirements and local development
-
-Install Node.js (version supported by the installed Vite release), then run:
+Requirements: Node.js 20 or newer.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Create a production build and serve it locally with:
+In another terminal:
+
+```sh
+cd backend
+npm ci
+```
+
+Copy `backend/.env.example` to `backend/.env`, fill in the backend-only credentials, and initialize the schema once:
+
+```sh
+npm run db:init
+npm run start
+```
+
+Vite proxies `/api` to `http://localhost:4000` by default. To use a different local API host, set `VITE_API_PROXY_TARGET` before starting Vite. Existing schema migrations use `CREATE TABLE IF NOT EXISTS`; they do not drop tables or movie records.
+
+## Render deployment
+
+Deploy the backend as a Render Web Service with `backend` as its root directory, `npm ci` as the build command, and `npm start` as the start command. Set these environment variables on the backend service:
+
+| Variable | Purpose |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `PORT` | Supplied by Render |
+| `CLIENT_ORIGIN` | Exact deployed frontend origin (comma-separated if multiple) |
+| `JWT_SECRET` | Random signing key of at least 32 characters |
+| `JWT_EXPIRES_IN` | Optional; defaults to `7d` |
+| `DB_HOST` | TiDB Cloud hostname |
+| `DB_PORT` | TiDB Cloud port, normally `4000` |
+| `DB_NAME` | TiDB database name |
+| `DB_USER` | TiDB database username |
+| `DB_PASSWORD` | TiDB database password |
+| `DB_SSL` | `true` for TiDB Cloud TLS |
+| `DB_CONNECTION_LIMIT` | Optional connection-pool size; defaults to `10` |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
+| `CLOUDINARY_API_KEY` | Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| `CLOUDINARY_VIDEO_MAX_BYTES` | Optional video upload cap; default is 2 GiB |
+| `CLOUDINARY_IMAGE_MAX_BYTES` | Optional image upload cap; default is 15 MiB |
+| `UPLOAD_TMP_DIR` | Optional temporary upload directory; files are removed after Cloudinary accepts them |
+
+Set `VITE_API_BASE_URL` on the frontend build to the backend API URL, including `/api` (for example `https://your-backend.onrender.com/api`), then build with `npm run build`. The frontend receives only this public API URL; database, JWT, and Cloudinary secrets must stay on the backend.
+
+The database pool uses TLS by default and supports `DB_SSL=false` only for local, non-TiDB development databases. The API checks database connectivity on startup and `/api/health`.
+
+## Persistence and upload flow
+
+Admin login uses the backend JWT API. Upload requests are authenticated and admin-authorized. The backend validates file kind, media type, extension, and size, stages the request only temporarily, and uploads the file to Cloudinary. After all selected assets have permanent Cloudinary URLs, the frontend saves the movie and its asset URLs/public IDs to TiDB through the existing admin movie API. The backend transaction writes the movie and its genre/category relationships; only after that succeeds does the UI confirm and refresh its database-backed catalogue.
+
+The temporary upload directory is not the media store. Render restarts can remove temporary files without removing Cloudinary assets or TiDB rows. If the database save fails after a media upload, the frontend attempts to delete those newly uploaded Cloudinary assets and reports cleanup failures.
+
+All three `CLOUDINARY_*` variables are required in the backend runtime. If they are absent, `/api/upload` returns HTTP 503 and movie creation does not proceed. Keep their values in `backend/.env` locally or the backend host's secret store; never put them in frontend variables or source control.
+
+Registration creates a regular user, and the application has no public admin-promotion or first-admin bootstrap route. Provision an admin account only through the trusted operator workflow before attempting the verification below.
+
+To verify a real upload safely, sign in with that admin account, upload a small valid video plus poster/banner, choose **Publish when the video is ready**, and wait for the success message. Then refresh the admin dashboard and confirm the movie is still listed. Check the movie's `video_url`, `poster_url`, and `backdrop_url` with a read-only query against `movies`; they should be HTTPS Cloudinary URLs. Confirm the public catalog contains the movie, then load it after signing in on another device or restarting the backend. Do not delete the verification movie or its media until persistence is confirmed.
+
+The existing schema already contains the required movie fields and relations; no table recreation or migration is needed for this fix. Run `npm run db:init` only when applying unapplied migrations to a database.
+
+## Validation
 
 ```sh
 npm run build
-npm run preview
+cd backend
+npm test
 ```
 
-There are no environment variables required by the frontend prototype. No `.env.example` is included because there is no backend configuration in this checkout. Never put database passwords, JWT signing keys, or Cloudinary API secrets in frontend environment variables; frontend values are exposed to visitors.
-
-## Admin and uploads
-
-The admin dashboard is a UI prototype. Login is simulated, catalogue changes are held in browser memory, and selected media is represented by temporary browser object URLs. Data and uploaded media are lost when the page is reloaded or the browser session ends. The displayed progress does not represent a server upload.
-
-## Backend, database, media, and API status
-
-No backend source, API routes, API documentation, MySQL configuration/schema, or Cloudinary integration is included in this repository snapshot. Consequently, this frontend does not persist movie records, authenticate users, authorize admin operations, or publish movies to a public API.
-
-Before production use, connect this frontend to a separately configured backend that enforces authentication and authorization, validates uploads server-side, stores movie metadata in a database, and uploads media through a provider using server-side secrets. Document and configure those services in their own backend project; do not commit real credentials or database dumps.
-
-## Deployment
-
-The current frontend can be built as a static Vite site with `npm run build`; the output is written to `dist/`. Deploying this prototype does not provide a backend, persistent storage, secure authentication, or streaming media delivery. Configure those services separately before presenting the application as production-ready.
+Do not commit `.env` files. If a database credential was ever stored in source control or shared, rotate it in TiDB Cloud and update the Render environment.

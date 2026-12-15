@@ -5,21 +5,23 @@ import { Footer } from '../shared/sinema/Footer'
 import { MovieCard } from '../shared/sinema/MovieCard'
 import type { Nav } from '../shared/sinema/data'
 import { useCatalog, catalog } from '../shared/sinema/catalog'
+import type { ApiUser } from '../shared/sinema/api'
 
 type Props = Partial<typeof args> & {
   onNav?: Nav
   watchlist?: string[]
   onToggleWatchlist?: (id: string) => void
   onSignOut?: () => void
+  user?: ApiUser
 }
 
 export default function Profile(props: Props) {
-  const { tab: initialTab, emptyWatchlist, isAdmin, onNav, watchlist, onToggleWatchlist, onSignOut } = { ...args, ...props }
+  const { tab: initialTab, isAdmin, onNav, watchlist, onToggleWatchlist, onSignOut, user } = { ...args, ...props }
   const [tab, setTab] = useState(initialTab)
-  const [history, setHistory] = useState(HISTORY)
+  const [history, setHistory] = useState<{ id: string; when: string; p: number }[]>([])
   useCatalog()
   const byId = catalog.byId
-  const list = watchlist ?? (emptyWatchlist ? [] : ['queen', 'red-horizon', 'last-drum', 'heist', 'gorilla'])
+  const list = watchlist ?? []
   useEffect(() => setTab(initialTab), [initialTab])
 
   return (
@@ -28,12 +30,12 @@ export default function Profile(props: Props) {
       <main className="mx-auto max-w-[1400px] px-4 pt-10 sm:px-6 lg:px-10">
         <div className="flex flex-wrap items-center gap-5">
           <div className="relative">
-            <div className="grid h-20 w-20 place-items-center rounded-full bg-red text-2xl font-bold">AU</div>
+            <div className="grid h-20 w-20 place-items-center rounded-full bg-red text-2xl font-bold">{user?.fullName.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase() ?? 'U'}</div>
             <button className="absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full border-2 border-ink bg-panel hover:bg-line" aria-label="Change photo"><Camera className="h-4 w-4" /></button>
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-3xl font-bold">Aline Uwase</h1>
-            <p className="mt-1 text-sm text-dim">aline@sinema.rw · Premium member since March 2024</p>
+            <h1 className="text-3xl font-bold">{user?.fullName ?? 'Your account'}</h1>
+            <p className="mt-1 text-sm text-dim">{user?.email}</p>
           </div>
           <button onClick={onSignOut} className="flex items-center gap-2 rounded-lg border border-line px-4 py-2 text-sm text-muted hover:border-white/30 hover:text-white">
             <LogOut className="h-4 w-4" /> Sign out
@@ -59,14 +61,18 @@ export default function Profile(props: Props) {
             </div>
           ) : (
             <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-              {list.map((id) => (
+              {list.map((id) => {
+                const movie = byId(id)
+                if (!movie) return null
+                return (
                 <div key={id} className="relative">
-                  <MovieCard movie={byId(id)} onNav={onNav} />
+                  <MovieCard movie={movie} onNav={onNav} />
                   {onToggleWatchlist && (
                     <button onClick={() => onToggleWatchlist(id)} className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/70 hover:bg-red" aria-label="Remove"><Trash2 className="h-4 w-4" /></button>
                   )}
                 </div>
-              ))}
+                )
+              })}
             </div>
           )
         )}
@@ -82,6 +88,7 @@ export default function Profile(props: Props) {
               <ul className="divide-y divide-line">
                 {history.map((h) => {
                   const m = byId(h.id)
+                  if (!m) return null
                   return (
                     <li key={h.id} className="flex items-center gap-4 py-4">
                       <button onClick={() => onNav?.({ to: 'watch', id: m.id })} className="group relative aspect-video w-32 shrink-0 overflow-hidden rounded-lg sm:w-44">
@@ -104,7 +111,7 @@ export default function Profile(props: Props) {
 
         {tab === 'account' && (
           <form onSubmit={(e) => e.preventDefault()} className="mt-8 grid max-w-2xl gap-5 sm:grid-cols-2">
-            {[['Full name', 'Aline Uwase'], ['Email', 'aline@sinema.rw'], ['Phone', '+250 788 123 456'], ['Preferred subtitles', 'Kinyarwanda']].map(([l, v]) => (
+            {[['Full name', user?.fullName ?? ''], ['Email', user?.email ?? ''], ['Preferred subtitles', '']].map(([l, v]) => (
               <label key={l} className="block">
                 <span className="mb-1.5 block text-sm text-muted">{l}</span>
                 <input defaultValue={v} className="w-full rounded-lg border border-line bg-coal px-4 py-3 text-sm focus:border-white/40 focus:outline-none" />
@@ -125,25 +132,15 @@ export default function Profile(props: Props) {
 
 export const args = {
   tab: 'watchlist',
-  emptyWatchlist: false,
   isAdmin: false,
 }
 
 export const argTypes = {
   tab: { control: 'radio', options: ['watchlist', 'history', 'account'] },
-  emptyWatchlist: { control: 'boolean' },
 }
 
 const TABS = [
   { key: 'watchlist', label: 'Watchlist', icon: Bookmark },
   { key: 'history', label: 'Watch History', icon: Clock },
   { key: 'account', label: 'Account', icon: User },
-]
-
-const HISTORY = [
-  { id: 'neon-district', when: 'Today', p: 0.62 },
-  { id: 'street-kings', when: 'Yesterday', p: 0.3 },
-  { id: 'lake-kivu', when: '2 days ago', p: 0.85 },
-  { id: 'shadow-protocol', when: 'Last week', p: 1 },
-  { id: 'wedding', when: 'Last week', p: 1 },
 ]

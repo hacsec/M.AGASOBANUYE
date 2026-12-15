@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react'
 import { Eye, EyeOff, Loader2, Play, AlertCircle } from 'lucide-react'
 import { IMG, type Nav } from '../shared/sinema/data'
+import { authenticateUser } from '../shared/sinema/api'
+import type { ApiUser } from '../shared/sinema/api'
 
-type Props = Partial<typeof args> & { onNav?: Nav; onAuthed?: (admin: boolean) => void }
+type Props = Partial<typeof args> & { onNav?: Nav; onAuthed?: (user: ApiUser) => void }
 
 export default function LoginRegister(props: Props) {
   const { mode: initialMode, state, onNav, onAuthed } = { ...args, ...props }
   const [mode, setMode] = useState(initialMode)
   const [name, setName] = useState('')
-  const [email, setEmail] = useState(initialMode === 'login' ? 'manzi@m.agasobanuye.rw' : '')
+  const [email, setEmail] = useState('')
   const [pw, setPw] = useState('')
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(state === 'loading')
@@ -16,17 +18,25 @@ export default function LoginRegister(props: Props) {
 
   useEffect(() => setMode(initialMode), [initialMode])
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
     if (mode === 'register' && name.trim().length < 2) return setError('Enter your full name.')
     if (!/^\S+@\S+\.\S+$/.test(email)) return setError('Enter a valid email address.')
-    if (pw.length < 8) return setError('Password must be at least 8 characters.')
+    if (pw.length < (mode === 'register' ? 10 : 1)) return setError(mode === 'register' ? 'Password must be at least 10 characters.' : 'Enter your password.')
     setBusy(true)
-    setTimeout(() => {
+    try {
+      const user = await authenticateUser(mode, {
+        email,
+        password: pw,
+        ...(mode === 'register' ? { fullName: name.trim() } : {}),
+      })
+      onAuthed?.(user)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to sign in.')
+    } finally {
       setBusy(false)
-      onAuthed?.(email.startsWith('admin'))
-    }, 700)
+    }
   }
 
   return (
@@ -53,12 +63,12 @@ export default function LoginRegister(props: Props) {
 
             <div className="mt-6 space-y-4">
               {mode === 'register' && (
-                <Field label="Full name"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Aline Uwase" className={INPUT} /></Field>
+                <Field label="Full name"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Aline Uwase" autoComplete="name" className={INPUT} /></Field>
               )}
-              <Field label="Email"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={INPUT} /></Field>
+                <Field label="Email"><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" className={INPUT} /></Field>
               <Field label="Password">
                 <div className="relative">
-                  <input type={show ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} placeholder="At least 8 characters" className={INPUT + ' pr-11'} />
+                  <input type={show ? 'text' : 'password'} value={pw} onChange={(e) => setPw(e.target.value)} placeholder={mode === 'register' ? 'At least 10 characters' : 'Your password'} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} className={INPUT + ' pr-11'} />
                   <button type="button" onClick={() => setShow((s) => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-white" aria-label="Toggle password">
                     {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -84,7 +94,7 @@ export default function LoginRegister(props: Props) {
                 {mode === 'login' ? 'Register now' : 'Log in'}
               </button>
             </p>
-            <p className="mt-4 text-center text-xs text-dim">Tip: log in with an email for easy updation details with new trending movies.</p>
+            <p className="mt-4 text-center text-xs text-dim">Your account is securely verified by the M.AGASOBANUYE service.</p>
           </form>
         </div>
       </div>

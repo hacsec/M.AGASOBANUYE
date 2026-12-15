@@ -8,6 +8,9 @@ import LoginRegister from '../aMT92dosQWPhAMcFY3T7iP.frame'
 import Profile from '../qmg3grgqzYB2nJ8bRv3X5b.frame'
 import AdminDashboard from '../dPmSV3ukunS9n7ozaspkWU.frame'
 import type { NavTarget } from '../shared/sinema/data'
+import { clearAccessToken, getAccessToken, getCurrentUser, signOut } from '../shared/sinema/api'
+import type { ApiUser } from '../shared/sinema/api'
+import { catalog } from '../shared/sinema/catalog'
 
 const HOME = 'i54MXPvWGn1arufjEEXPaS'
 const DETAILS = 's1ZQ8nw7L6ryPQwk3VXGx4'
@@ -35,17 +38,37 @@ const SCREEN: Record<NavTarget['to'], string> = {
 }
 
 export default function Sinema(props: Props) {
-  const { account, start } = { ...args, ...props }
+  const { start } = props
   const [route, setRoute] = useState<NavTarget>(() => initialRoute(start))
-  const [user, setUser] = useState<'guest' | 'member' | 'admin'>(account as 'guest')
-  const [watchlist, setWatchlist] = useState<string[]>(['queen', 'red-horizon', 'last-drum'])
+  const [user, setUser] = useState<ApiUser | null>(null)
+  const [watchlist, setWatchlist] = useState<string[]>([])
   const scroller = useRef<HTMLDivElement>(null)
 
-  useEffect(() => setUser(account as 'guest'), [account])
+  useEffect(() => {
+    void catalog.refreshPublic()
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void catalog.refreshPublic()
+    }
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    let active = true
+    if (getAccessToken()) {
+      getCurrentUser().then((currentUser) => {
+        if (active) setUser(currentUser)
+      }).catch(() => {
+        if (active) clearAccessToken()
+      })
+    }
+    return () => {
+      active = false
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [])
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }) }, [route])
 
-  const signedIn = user !== 'guest'
-  const isAdmin = user === 'admin'
+  const signedIn = user !== null
+  const isAdmin = user?.role === 'admin'
 
   const onNav = (t: NavTarget) => {
     if ((t.to === 'profile' || t.to === 'admin') && !signedIn) return setRoute({ to: 'auth', mode: 'login' })
@@ -70,10 +93,19 @@ export default function Sinema(props: Props) {
       screen = <Browse {...common} category={route.category ?? 'all'} query={route.query ?? ''} genre={route.genre ?? ''} />
       break
     case 'auth':
-      screen = <LoginRegister mode={route.mode} onNav={onNav} onAuthed={(admin) => { setUser(admin ? 'admin' : 'member'); setRoute(admin ? { to: 'admin' } : { to: 'home' }) }} />
+      screen = <LoginRegister mode={route.mode} onNav={onNav} onAuthed={(authenticatedUser) => {
+        setUser(authenticatedUser)
+        setRoute(authenticatedUser.role === 'admin' ? { to: 'admin' } : { to: 'home' })
+      }} />
       break
     case 'profile':
-      screen = <Profile isAdmin={isAdmin} tab={route.tab ?? 'watchlist'} onNav={onNav} watchlist={watchlist} onToggleWatchlist={toggleWatchlist} onSignOut={() => { setUser('guest'); setRoute({ to: 'home' }) }} />
+      screen = <Profile user={user ?? undefined} isAdmin={isAdmin} tab={route.tab ?? 'watchlist'} onNav={onNav} watchlist={watchlist} onToggleWatchlist={toggleWatchlist} onSignOut={() => {
+        void signOut().catch((error) => console.error('Sign-out request failed:', error)).finally(() => {
+          setUser(null)
+          setRoute({ to: 'home' })
+          void catalog.refreshPublic()
+        })
+      }} />
       break
     case 'admin':
       screen = <AdminDashboard onNav={onNav} />

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CheckCircle2, Film, LayoutDashboard, MessageSquare, Play, Plus, Tags, Users, X, ArrowLeft } from 'lucide-react'
 import { formatViews, type Movie, type Nav } from '../shared/sinema/data'
-import { useCatalog } from '../shared/sinema/catalog'
+import { catalog, useCatalog, useCatalogStatus } from '../shared/sinema/catalog'
 import { MovieManagement, bucket } from './components/MovieManagement'
 import { UploadMovieForm } from './components/UploadMovieForm'
 
@@ -15,10 +15,12 @@ export default function AdminDashboard(props: Props) {
   const [editing, setEditing] = useState<Movie | 'new' | null>(uploadOpen ? 'new' : null)
   const [toast, setToast] = useState('')
   const movies = useCatalog()
+  const catalogStatus = useCatalogStatus()
 
   useEffect(() => setSection(initialSection), [initialSection])
   useEffect(() => setFilter(movieFilter), [movieFilter])
   useEffect(() => setEditing(uploadOpen ? 'new' : null), [uploadOpen])
+  useEffect(() => { void catalog.refreshAdmin() }, [])
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(() => setToast(''), 4500)
@@ -63,6 +65,13 @@ export default function AdminDashboard(props: Props) {
         </header>
 
         <main className="space-y-8 p-4 sm:p-8">
+          {catalogStatus.loading && <p role="status" className="rounded-lg bg-white/5 px-4 py-3 text-sm text-muted">Loading movies from the database…</p>}
+          {catalogStatus.error && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red/15 px-4 py-3 text-sm text-white ring-1 ring-red/40">
+              <span>Could not load movies: {catalogStatus.error}</span>
+              <button onClick={() => void catalog.refreshAdmin()} className="rounded-md border border-white/20 px-3 py-1.5 font-semibold hover:bg-white/10">Retry</button>
+            </div>
+          )}
           {section === 'overview' && (
             <>
               <section className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">

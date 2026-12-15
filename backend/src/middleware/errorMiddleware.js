@@ -16,7 +16,11 @@ export function errorHandler(error, req, res, next) {
   const status = Number(error.status || error.statusCode || 500)
   if (status >= 500) console.error(error)
   res.status(status >= 400 && status < 600 ? status : 500).json({
-    error: status >= 500 ? 'An unexpected server error occurred.' : error.message,
+    error: error.code === 'CLOUDINARY_NOT_CONFIGURED'
+      ? 'Cloudinary media storage is not configured on the backend.'
+      : status >= 500
+        ? 'An unexpected server error occurred.'
+        : error.message,
     ...(process.env.NODE_ENV === 'development' && status >= 500 ? { detail: error.message } : {}),
   })
 }

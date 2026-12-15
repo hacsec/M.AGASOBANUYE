@@ -4,21 +4,33 @@ import { Calendar, Check, ChevronLeft, ChevronRight, Clock, Flame, Play, Plus, S
 import type { Nav } from '../../shared/sinema/data'
 import { useCatalog, featured } from '../../shared/sinema/catalog'
 
-type Props = { loading?: boolean; onNav?: Nav; watchlist?: string[]; onToggleWatchlist?: (id: string) => void }
+type Props = { loading?: boolean; error?: string | null; onRetry?: () => void; onNav?: Nav; watchlist?: string[]; onToggleWatchlist?: (id: string) => void }
 
-export function HeroBanner({ loading, onNav, watchlist = [], onToggleWatchlist }: Props) {
+export function HeroBanner({ loading, error, onRetry, onNav, watchlist = [], onToggleWatchlist }: Props) {
   const [i, setI] = useState(0)
   const reduce = useReducedMotion()
   const items = featured(useCatalog())
-  const m = items[i % items.length] ?? items[0]
-  const saved = watchlist.includes(m.id)
+  const m = items.length ? items[i % items.length] : undefined
+  const saved = m ? watchlist.includes(m.id) : false
 
   useEffect(() => {
+    if (items.length < 2) return
     const t = setTimeout(() => setI((n) => (n + 1) % items.length), 7000)
     return () => clearTimeout(t)
   }, [i, items.length])
 
   if (loading) return <div className="h-[560px] w-full animate-pulse bg-coal sm:h-[600px]" />
+  if (!m) {
+    return (
+      <section className="grid min-h-[420px] place-items-center px-4 text-center">
+        <div>
+          <p className="text-xl font-semibold">{error ? 'Movies are unavailable right now.' : 'No movies are published yet.'}</p>
+          {error && <p role="alert" className="mt-2 text-sm text-dim">{error}</p>}
+          {error && <button onClick={onRetry} className="mt-5 rounded-full bg-red px-6 py-2.5 text-sm font-semibold">Try again</button>}
+        </div>
+      </section>
+    )
+  }
 
   const go = (d: number) => setI((n) => (n + d + items.length) % items.length)
 

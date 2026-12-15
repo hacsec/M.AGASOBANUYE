@@ -1,4 +1,5 @@
 import { unlink } from 'node:fs/promises'
+import { validationResult } from 'express-validator'
 import { getCloudinary } from '../config/cloudinary.js'
 
 export async function uploadMedia(req, res) {
@@ -39,8 +40,10 @@ export async function uploadMedia(req, res) {
 }
 
 export async function deleteMedia(req, res) {
+  const errors = validationResult(req)
+  if (!errors.isEmpty()) return res.status(422).json({ error: 'A valid publicId and resourceType are required.' })
   const { publicId, resourceType } = req.body
-  if (typeof publicId !== 'string' || !publicId || !['image', 'video'].includes(resourceType)) {
+  if (typeof publicId !== 'string' || !publicId.startsWith('m-agasobanuye/') || !['image', 'video'].includes(resourceType)) {
     return res.status(422).json({ error: 'A valid publicId and resourceType are required.' })
   }
   const result = await getCloudinary().uploader.destroy(publicId, {
