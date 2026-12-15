@@ -52,7 +52,9 @@ Deploy the backend as a Render Web Service with `backend` as its root directory,
 | `CLOUDINARY_IMAGE_MAX_BYTES` | Optional image upload cap; default is 15 MiB |
 | `UPLOAD_TMP_DIR` | Optional temporary upload directory; files are removed after Cloudinary accepts them |
 
-Set `VITE_API_BASE_URL` on the frontend build to the backend API URL, including `/api` (for example `https://your-backend.onrender.com/api`), then build with `npm run build`. The frontend receives only this public API URL; database, JWT, and Cloudinary secrets must stay on the backend.
+Set `VITE_API_BASE_URL` on the Vercel frontend build to the actual backend API URL, including `/api` (for example `https://<backend-host>/api`), then redeploy the frontend. The frontend receives only this public API URL; database, JWT, and Cloudinary secrets must stay on the backend. Development may use the Vite `/api` proxy, but production builds do not fall back to the frontend host and will report a configuration error if this variable is missing.
+
+Set backend `CLIENT_ORIGIN` to `https://m-agasobanuye.vercel.app,http://localhost:5173`. The server normalizes trailing slashes and also permits `http://127.0.0.1:5173` for local development.
 
 The database pool uses TLS by default and supports `DB_SSL=false` only for local, non-TiDB development databases. The API checks database connectivity on startup and `/api/health`.
 

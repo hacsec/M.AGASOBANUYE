@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import bcrypt from 'bcrypt'
 import jwt from 'jsonwebtoken'
 
 const adminId = '11111111-1111-4111-8111-111111111111'
@@ -21,6 +22,7 @@ process.env.DB_USER = 'api_test'
 process.env.DB_PASSWORD = 'api-test-only'
 process.env.DB_SSL = 'false'
 process.env.JWT_SECRET = 'api-test-only-secret-not-for-production'
+process.env.CLIENT_ORIGIN = 'https://m-agasobanuye.vercel.app/, http://localhost:5173/'
 process.env.UPLOAD_TMP_DIR = uploadDirectory
 process.env.CLOUDINARY_CLOUD_NAME = ''
 process.env.CLOUDINARY_API_KEY = ''
@@ -140,6 +142,7 @@ const fixtures = [
   },
 ]
 
+const testPasswordHash = await bcrypt.hash('valid-password-123', 4)
 const users = new Map([
   [adminId, { id: adminId, full_name: 'Test Admin', email: 'admin@example.invalid', role: 'admin', profile_image: null, created_at: '2025-01-01T00:00:00.000Z' }],
   [userId, { id: userId, full_name: 'Test User', email: 'user@example.invalid', role: 'user', profile_image: null, created_at: '2025-01-01T00:00:00.000Z' }],
@@ -224,6 +227,23 @@ mock.method(pool, 'query', async (sql, params = []) => {
 
 mock.method(pool, 'execute', async (sql, params = []) => {
   const statement = String(sql).replace(/\s+/g, ' ').trim()
+  if (statement.startsWith('SELECT * FROM users WHERE email = ? LIMIT 1')) {
+    const user = [...users.values()].find((item) => item.email === params[0])
+    return [user ? [{ ...user, password: user.password ?? testPasswordHash }] : [], []]
+  }
+  if (statement.startsWith('INSERT INTO users')) {
+    const [id, fullName, email, password, role] = params
+    users.set(id, {
+      id,
+      full_name: fullName,
+      email,
+      password,
+      role,
+      profile_image: null,
+      created_at: '2025-01-01T00:00:00.000Z',
+    })
+    return [{ affectedRows: 1 }, []]
+  }
   if (statement.startsWith('SELECT COUNT(*) AS total FROM movies m WHERE')) {
     return [[{ total: filteredMovies(statement, params).length }], []]
   }
@@ -333,12 +353,75 @@ test('movie detail returns public movies and hides invalid, missing, draft, and 
   }
 })
 
+test('authentication validates input, hashes registrations, and issues tokens for existing accounts', async () => {
+  const invalid = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'not-an-email', password: 'valid-password-123' }),
+  })
+  assert.equal(invalid.status, 400)
+  assert.deepEqual(await invalid.json(), { error: 'Invalid login request.' })
+
+  const rejected = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'user@example.invalid', password: 'incorrect-password' }),
+  })
+  assert.equal(rejected.status, 401)
+  assert.equal((await rejected.json()).error, 'Email or password is incorrect.')
+
+  const existingLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'user@example.invalid', password: 'valid-password-123' }),
+  })
+  assert.equal(existingLogin.status, 200)
+  assert.equal((await existingLogin.json()).data.user.id, userId)
+
+  const registered = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'New Test User',
+      email: 'new-user@example.invalid',
+      password: 'new-user-password',
+      role: 'admin',
+    }),
+  })
+  const registration = await registered.json()
+  assert.equal(registered.status, 201)
+  assert.equal(registration.data.user.role, 'user')
+  assert.equal('password' in registration.data.user, false)
+  const created = [...users.values()].find((user) => user.email === 'new-user@example.invalid')
+  assert.notEqual(created.password, 'new-user-password')
+  assert.equal(await bcrypt.compare('new-user-password', created.password), true)
+
+  const authenticated = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'new-user@example.invalid', password: 'new-user-password' }),
+  })
+  const login = await authenticated.json()
+  assert.equal(authenticated.status, 200)
+  assert.equal(login.data.user.id, registration.data.user.id)
+  assert.equal(jwt.verify(login.data.token, process.env.JWT_SECRET).sub, registration.data.user.id)
+})
+
 test('admin endpoints reject missing and non-admin authorization', async () => {
   const anonymous = await fetch(`${baseUrl}/api/admin/movies`)
   assert.equal(anonymous.status, 401)
 
   const regularUser = await fetch(`${baseUrl}/api/admin/movies`, { headers: userHeaders })
   assert.equal(regularUser.status, 403)
+})
+
+test('CORS accepts the configured frontend origin with trailing slash and localhost', async () => {
+  for (const origin of ['https://m-agasobanuye.vercel.app', 'http://localhost:5173']) {
+    const response = await fetch(`${baseUrl}/api/health`, { headers: { origin } })
+    assert.equal(response.headers.get('access-control-allow-origin'), origin)
+  }
+  const denied = await fetch(`${baseUrl}/api/health`, { headers: { origin: 'https://untrusted.example' } })
+  assert.equal(denied.status, 403)
 })
 
 test('admin movie validation reports missing required fields before any write', async () => {

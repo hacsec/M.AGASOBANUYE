@@ -19,10 +19,21 @@ import paymentRoutes from './routes/paymentRoutes.js'
 import { errorHandler, notFound } from './middleware/errorMiddleware.js'
 
 const app = express()
-const origins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+const configuredOrigins = (process.env.CLIENT_ORIGIN || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean)
+const origins = new Set([
+  ...configuredOrigins.map((origin) => {
+    try {
+      return new URL(origin).origin
+    } catch {
+      return origin.replace(/\/+$/, '')
+    }
+  }),
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+])
 
 if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
   throw new Error('Production requires a JWT_SECRET with at least 32 characters.')
@@ -33,8 +44,10 @@ app.set('trust proxy', process.env.NODE_ENV === 'production' ? 1 : false)
 app.use(helmet())
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || origins.includes(origin)) return callback(null, true)
-    callback(new Error('Origin is not allowed by CORS.'))
+    if (!origin || origins.has(origin)) return callback(null, true)
+    const error = new Error('Origin is not allowed by CORS.')
+    error.status = 403
+    callback(error)
   },
   credentials: false,
 }))

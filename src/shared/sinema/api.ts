@@ -1,7 +1,8 @@
 import type { Movie } from './data'
+import { buildApiUrl, formatApiError, normalizeApiBaseUrl } from './apiUrl.mjs'
 
 const configuredApiUrl = import.meta.env.VITE_API_BASE_URL?.trim()
-export const API_URL = (configuredApiUrl || '/api').replace(/\/$/, '')
+export const API_URL = normalizeApiBaseUrl(configuredApiUrl, import.meta.env.PROD)
 const TOKEN_KEY = 'm-agasobanuye.access-token'
 
 export type ApiUser = {
@@ -24,9 +25,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<ApiResp
   const token = getAccessToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
 
-  const response = await fetch(`${API_URL}${path}`, { ...init, headers })
+  let response: Response
+  try {
+    response = await fetch(buildApiUrl(API_URL, path), { ...init, headers })
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error('Backend unavailable. Check your connection and API URL.')
+    throw error
+  }
   const body = await response.json().catch(() => ({})) as ApiResponse<T>
-  if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`)
+  if (!response.ok) throw new Error(formatApiError(response.status, body.error))
   return body
 }
 
@@ -87,12 +94,17 @@ export async function uploadMedia(kind: string, file: File, onProgress: (progres
 
   return new Promise<{ url: string; publicId: string; resourceType: 'image' | 'video' }>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `${API_URL}/upload?kind=${encodeURIComponent(kind)}`)
+    try {
+      xhr.open('POST', `${buildApiUrl(API_URL, '/upload')}?kind=${encodeURIComponent(kind)}`)
+    } catch (error) {
+      reject(error)
+      return
+    }
     xhr.setRequestHeader('Authorization', `Bearer ${token}`)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
     }
-    xhr.onerror = () => reject(new Error('Network error while uploading media.'))
+    xhr.onerror = () => reject(new Error('Backend unavailable while uploading media. Check your connection and API URL.'))
     xhr.onabort = () => reject(new Error('cancelled'))
     xhr.onload = () => {
       let body: ApiResponse<{ url: string; publicId: string; resourceType: 'image' | 'video' }> = { data: { url: '', publicId: '', resourceType: 'image' } }
@@ -103,7 +115,7 @@ export async function uploadMedia(kind: string, file: File, onProgress: (progres
         return
       }
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new Error(body.error || `Upload failed (${xhr.status}).`))
+        reject(new Error(formatApiError(xhr.status, body.error)))
         return
       }
       resolve(body.data)

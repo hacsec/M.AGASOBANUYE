@@ -15,7 +15,7 @@ const publicUser = (user) => ({
 
 export async function register(req, res) {
   const errors = validationResult(req)
-  if (!errors.isEmpty()) return res.status(422).json({ error: 'Invalid registration details.', details: errors.array() })
+  if (!errors.isEmpty()) return res.status(400).json({ error: 'Invalid registration request.' })
 
   const { fullName, email, password } = req.body
   const hash = await bcrypt.hash(password, 12)
@@ -38,7 +38,7 @@ export async function register(req, res) {
 
 export async function login(req, res) {
   const errors = validationResult(req)
-  if (!errors.isEmpty()) return res.status(422).json({ error: 'Invalid login details.', details: errors.array() })
+  if (!errors.isEmpty()) return res.status(400).json({ error: 'Invalid login request.' })
   const email = req.body.email.toLowerCase()
   const [rows] = await pool.execute('SELECT * FROM users WHERE email = ? LIMIT 1', [email])
   const user = rows[0]
