@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import bcrypt from 'bcrypt'
 import { validationResult } from 'express-validator'
-import { pool } from '../config/db.js'
+import { pool, readQuery } from '../config/db.js'
 import { generateToken } from '../utils/generateToken.js'
 
 const publicUser = (user) => ({
@@ -29,7 +29,7 @@ export async function register(req, res) {
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'An account with this email already exists.' })
     throw error
   }
-  const [[user]] = await pool.execute(
+  const [[user]] = await readQuery(
     'SELECT id, full_name, email, role, profile_image, created_at FROM users WHERE id = ?',
     [id],
   )
@@ -40,7 +40,7 @@ export async function login(req, res) {
   const errors = validationResult(req)
   if (!errors.isEmpty()) return res.status(400).json({ error: 'Invalid login request.' })
   const email = req.body.email.toLowerCase()
-  const [rows] = await pool.execute('SELECT * FROM users WHERE email = ? LIMIT 1', [email])
+  const [rows] = await readQuery('SELECT * FROM users WHERE email = ? LIMIT 1', [email])
   const user = rows[0]
   if (!user || !(await bcrypt.compare(req.body.password, user.password))) {
     return res.status(401).json({ error: 'Email or password is incorrect.' })
@@ -65,7 +65,7 @@ export async function updateProfile(req, res) {
     'UPDATE users SET full_name = COALESCE(?, full_name), profile_image = COALESCE(?, profile_image) WHERE id = ?',
     [fullName || null, profileImage, req.user.id],
   )
-  const [[user]] = await pool.execute(
+  const [[user]] = await readQuery(
     'SELECT id, full_name, email, role, profile_image, created_at FROM users WHERE id = ?',
     [req.user.id],
   )
@@ -75,7 +75,7 @@ export async function updateProfile(req, res) {
 export async function changePassword(req, res) {
   const errors = validationResult(req)
   if (!errors.isEmpty()) return res.status(422).json({ error: 'Invalid password change request.', details: errors.array() })
-  const [[user]] = await pool.execute('SELECT password FROM users WHERE id = ?', [req.user.id])
+  const [[user]] = await readQuery('SELECT password FROM users WHERE id = ?', [req.user.id])
   if (!user || !(await bcrypt.compare(req.body.currentPassword, user.password))) {
     return res.status(400).json({ error: 'Current password is incorrect.' })
   }

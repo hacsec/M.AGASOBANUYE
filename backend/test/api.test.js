@@ -22,7 +22,7 @@ process.env.DB_USER = 'api_test'
 process.env.DB_PASSWORD = 'api-test-only'
 process.env.DB_SSL = 'false'
 process.env.JWT_SECRET = 'api-test-only-secret-not-for-production'
-process.env.CLIENT_ORIGIN = 'https://m-agasobanuye.vercel.app/, http://localhost:5173/'
+process.env.CLIENT_ORIGIN = 'https://configured.example/'
 process.env.UPLOAD_TMP_DIR = uploadDirectory
 process.env.CLOUDINARY_CLOUD_NAME = ''
 process.env.CLOUDINARY_API_KEY = ''
@@ -149,8 +149,18 @@ const users = new Map([
 ])
 const listQueries = []
 let failHealthQuery = false
+let failMovieQuery = false
+let failAuthQuery = false
+let authQueryErrorCode = 'ECONNRESET'
+let healthQueryCalls = 0
 let server
 let baseUrl
+
+function connectionError(code) {
+  const error = new Error(`test-only failure ${code}`)
+  error.code = code
+  return error
+}
 
 function isPublic(movie) {
   return movie.publication_status === 'published'
@@ -211,11 +221,8 @@ const userHeaders = { authorization: `Bearer ${tokenFor(userId)}` }
 
 mock.method(pool, 'query', async (sql, params = []) => {
   const statement = String(sql).replace(/\s+/g, ' ').trim()
-  if (statement === 'SELECT 1') {
-    if (failHealthQuery) throw new Error('test-only database failure')
-    return [[{ 1: 1 }], []]
-  }
   if (statement.startsWith('SELECT m.* FROM movies m WHERE')) {
+    if (failMovieQuery) throw connectionError('ECONNRESET')
     listQueries.push({ sql: statement, params })
     const rows = filteredMovies(statement, params)
     const limit = Number(params.at(-2))
@@ -227,6 +234,25 @@ mock.method(pool, 'query', async (sql, params = []) => {
 
 mock.method(pool, 'execute', async (sql, params = []) => {
   const statement = String(sql).replace(/\s+/g, ' ').trim()
+  if (statement === 'SELECT 1') {
+    healthQueryCalls += 1
+    if (failHealthQuery) throw connectionError('ETIMEDOUT')
+    return [[{ 1: 1 }], []]
+  }
+  if (statement.startsWith('SELECT id, full_name, email, role, profile_image, created_at FROM users WHERE id = ? LIMIT 1')) {
+    if (failAuthQuery) throw connectionError(authQueryErrorCode)
+    const user = users.get(params[0])
+    return [user ? [user] : [], []]
+  }
+  if (statement.startsWith('SELECT * FROM movies WHERE publication_status =')) {
+    const rows = fixtures.filter(isPublic)
+    if (statement.includes('ORDER BY views DESC')) rows.sort((a, b) => b.views - a.views)
+    else rows.sort((a, b) => new Date(b.published_at) - new Date(a.published_at))
+    return [rows.slice(0, 20), []]
+  }
+  if (statement.startsWith('SELECT m.* FROM movies m JOIN movie_categories')) {
+    return [fixtures.filter(isPublic), []]
+  }
   if (statement.startsWith('SELECT * FROM users WHERE email = ? LIMIT 1')) {
     const user = [...users.values()].find((item) => item.email === params[0])
     return [user ? [{ ...user, password: user.password ?? testPasswordHash }] : [], []]
@@ -312,6 +338,16 @@ test('movie visibility only includes published movies with both playable assets'
   assert.equal(body.pagination.total, 1)
   assert.equal(body.data[0].genres[0], 'Thriller')
   assert.equal(body.data[0].region, 'african')
+})
+
+test('latest and trending movie routes return hydrated published movies', async () => {
+  for (const route of ['/api/movies/latest', '/api/movies/trending']) {
+    const response = await fetch(`${baseUrl}${route}`)
+    const body = await response.json()
+    assert.equal(response.status, 200)
+    assert.deepEqual(body.data.map((movie) => movie.title), ['SMILE 2'])
+    assert.equal(body.data[0].genres[0], 'Thriller')
+  }
 })
 
 test('movie search supports partial, case-insensitive matching and filters', async () => {
@@ -413,13 +449,76 @@ test('admin endpoints reject missing and non-admin authorization', async () => {
 
   const regularUser = await fetch(`${baseUrl}/api/admin/movies`, { headers: userHeaders })
   assert.equal(regularUser.status, 403)
+
+  const listing = await fetch(`${baseUrl}/api/admin/movies?page=1&limit=10`, { headers: adminHeaders })
+  const listingBody = await listing.json()
+  assert.equal(listing.status, 200)
+  assert.equal(listingBody.pagination.page, 1)
+  assert.equal(listingBody.data[0].title, 'SMILE 2')
 })
 
-test('CORS accepts the configured frontend origin with trailing slash and localhost', async () => {
-  for (const origin of ['https://m-agasobanuye.vercel.app', 'http://localhost:5173']) {
+test('health reports API and database status, including bounded response time', async () => {
+  const response = await fetch(`${baseUrl}/api/health`)
+  const body = await response.json()
+  assert.equal(response.status, 200)
+  assert.equal(body.status, 'ok')
+  assert.equal(body.api, 'ok')
+  assert.equal(body.database, 'connected')
+  assert.equal(typeof body.databaseResponseTimeMs, 'number')
+  assert.equal(body.environment, 'test')
+})
+
+test('health liveness remains available when the database is not checked', async () => {
+  const response = await fetch(`${baseUrl}/api/health/live`)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { status: 'ok', api: 'ok' })
+})
+
+test('transient database failures return safe 503 responses without crashing the API', async () => {
+  failMovieQuery = true
+  try {
+    const movieResponse = await fetch(`${baseUrl}/api/movies`)
+    const movieBody = await movieResponse.json()
+    assert.equal(movieResponse.status, 503)
+    assert.deepEqual(movieBody, { error: 'Database connection is unavailable.' })
+    assert.equal(JSON.stringify(movieBody).includes('test-only'), false)
+  } finally {
+    failMovieQuery = false
+  }
+
+  for (const code of ['ECONNRESET', 'ENOTFOUND']) {
+    failAuthQuery = true
+    authQueryErrorCode = code
+    try {
+      const authResponse = await fetch(`${baseUrl}/api/auth/me`, { headers: userHeaders })
+      assert.equal(authResponse.status, 503)
+      assert.deepEqual(await authResponse.json(), { error: 'Database connection is unavailable.' })
+    } finally {
+      failAuthQuery = false
+    }
+  }
+  authQueryErrorCode = 'ECONNRESET'
+})
+
+test('CORS allows the deployed frontend, configured origin, localhost, and upload preflight', async () => {
+  for (const origin of ['https://m-agasobanuye.vercel.app', 'https://configured.example', 'http://localhost:5173']) {
     const response = await fetch(`${baseUrl}/api/health`, { headers: { origin } })
     assert.equal(response.headers.get('access-control-allow-origin'), origin)
   }
+
+  const preflight = await fetch(`${baseUrl}/api/upload?kind=poster`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'https://m-agasobanuye.vercel.app',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type',
+    },
+  })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://m-agasobanuye.vercel.app')
+  assert.match(preflight.headers.get('access-control-allow-methods'), /POST/)
+  assert.match(preflight.headers.get('access-control-allow-headers'), /authorization/i)
+
   const denied = await fetch(`${baseUrl}/api/health`, { headers: { origin: 'https://untrusted.example' } })
   assert.equal(denied.status, 403)
 })
@@ -484,14 +583,22 @@ test('upload endpoints reject invalid kinds, missing files, and unsupported medi
   assert.deepEqual(await readdir(uploadDirectory), [])
 })
 
-test('error middleware formats server failures without leaking internal details', async (t) => {
+test('health reports database connection failures safely with HTTP 503', async (t) => {
   const errorLog = t.mock.method(console, 'error', () => {})
   failHealthQuery = true
+  const callsBefore = healthQueryCalls
   try {
     const response = await fetch(`${baseUrl}/api/health`)
     const body = await response.json()
-    assert.equal(response.status, 500)
-    assert.deepEqual(body, { error: 'An unexpected server error occurred.' })
+    assert.equal(response.status, 503)
+    assert.equal(body.status, 'degraded')
+    assert.equal(body.api, 'ok')
+    assert.equal(body.database, 'disconnected')
+    assert.equal(typeof body.databaseResponseTimeMs, 'number')
+    assert.equal(body.environment, 'test')
+    assert.equal(body.error, 'Database connection is unavailable.')
+    assert.equal(JSON.stringify(body).includes('test-only'), false)
+    assert.equal(healthQueryCalls - callsBefore, 2)
     assert.equal(errorLog.mock.callCount(), 1)
   } finally {
     failHealthQuery = false

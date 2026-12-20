@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { validationResult } from 'express-validator'
-import { pool, withTransaction } from '../config/db.js'
+import { pool, readQuery, withTransaction } from '../config/db.js'
 import { getCloudinary } from '../config/cloudinary.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { cloudinaryAssets, getMovieById, hydrateMovies, replaceRelations } from '../services/movieService.js'
@@ -13,6 +13,16 @@ const publicOnly = [
   "TRIM(poster_url) <> ''",
 ].join(' AND ')
 const allowedCategories = new Set(['international', 'african', 'agasobanuye'])
+
+function isSecureMediaUrl(value) {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && Boolean(url.hostname)
+  } catch {
+    return false
+  }
+}
 
 export function buildPublicMovieFilter(query) {
   const where = [publicOnly]
@@ -123,10 +133,12 @@ function fields(body, previous = {}) {
 }
 
 async function queryMovies(where, params, sort, limit, offset) {
-  const [countRows] = await pool.execute(`SELECT COUNT(*) AS total FROM movies m WHERE ${where}`, params)
-  const [rows] = await pool.query(
+  const [countRows] = await readQuery(`SELECT COUNT(*) AS total FROM movies m WHERE ${where}`, params)
+  const [rows] = await readQuery(
     `SELECT m.* FROM movies m WHERE ${where} ORDER BY ${sort} LIMIT ? OFFSET ?`,
     [...params, limit, offset],
+    pool,
+    'query',
   )
   return { movies: await hydrateMovies(rows), total: Number(countRows[0].total) }
 }
@@ -145,17 +157,17 @@ export const listPublicMovies = asyncHandler(async (req, res) => {
 })
 
 export const listLatestMovies = asyncHandler(async (_req, res) => {
-  const [rows] = await pool.execute(`SELECT * FROM movies WHERE ${publicOnly} ORDER BY published_at DESC LIMIT 20`)
+  const [rows] = await readQuery(`SELECT * FROM movies WHERE ${publicOnly} ORDER BY published_at DESC LIMIT 20`)
   res.json({ data: await hydrateMovies(rows) })
 })
 
 export const listTrendingMovies = asyncHandler(async (_req, res) => {
-  const [rows] = await pool.execute(`SELECT * FROM movies WHERE ${publicOnly} ORDER BY views DESC, rating DESC LIMIT 20`)
+  const [rows] = await readQuery(`SELECT * FROM movies WHERE ${publicOnly} ORDER BY views DESC, rating DESC LIMIT 20`)
   res.json({ data: await hydrateMovies(rows) })
 })
 
 export const listCategoryMovies = asyncHandler(async (req, res) => {
-  const [rows] = await pool.execute(
+  const [rows] = await readQuery(
     `SELECT m.* FROM movies m JOIN movie_categories mc ON mc.movie_id = m.id JOIN categories c ON c.id = mc.category_id WHERE ${publicOnly} AND c.slug = ? ORDER BY m.published_at DESC LIMIT 50`,
     [req.params.category],
   )
@@ -163,7 +175,7 @@ export const listCategoryMovies = asyncHandler(async (req, res) => {
 })
 
 export const getPublicMovie = asyncHandler(async (req, res) => {
-  const [rows] = await pool.execute(`SELECT * FROM movies WHERE id = ? AND ${publicOnly} LIMIT 1`, [req.params.id])
+  const [rows] = await readQuery(`SELECT * FROM movies WHERE id = ? AND ${publicOnly} LIMIT 1`, [req.params.id])
   if (!rows[0]) return res.status(404).json({ error: 'Movie not found.' })
   await pool.execute('UPDATE movies SET views = views + 1 WHERE id = ?', [req.params.id])
   const movie = (await hydrateMovies([{ ...rows[0], views: Number(rows[0].views) + 1 }]))[0]
@@ -207,7 +219,10 @@ export const getAdminMovie = asyncHandler(async (req, res) => {
 async function saveMovie(connection, id, item, existing, publicationStatus) {
   const hasPlayableVideo = Boolean(item.videoUrl?.trim())
   const hasPoster = Boolean(item.posterUrl?.trim())
-  if (publicationStatus === 'published' && (!hasPlayableVideo || !hasPoster)) {
+  if (publicationStatus === 'published'
+    && (!hasPlayableVideo || !hasPoster
+      || !isSecureMediaUrl(item.videoUrl)
+      || !isSecureMediaUrl(item.posterUrl))) {
     const error = new Error('A movie needs an uploaded video and poster before it can be published.')
     error.status = 409
     throw error
@@ -291,6 +306,11 @@ export const updateMovie = asyncHandler(async (req, res) => {
 })
 
 export const publishMovie = asyncHandler(async (req, res) => {
+  const movie = await getMovieById(req.params.id)
+  if (!movie) return res.status(404).json({ error: 'Movie not found.' })
+  if (!isSecureMediaUrl(movie.videoUrl) || !isSecureMediaUrl(movie.poster)) {
+    return res.status(409).json({ error: 'A movie needs a successfully uploaded video and poster before publishing.' })
+  }
   const [result] = await pool.execute(
     `UPDATE movies
      SET publication_status='published',
@@ -301,9 +321,12 @@ export const publishMovie = asyncHandler(async (req, res) => {
     [req.params.id],
   )
   if (!result.affectedRows) {
-    const movie = await getMovieById(req.params.id)
-    if (!movie) return res.status(404).json({ error: 'Movie not found.' })
-    return res.status(409).json({ error: 'A movie needs a successfully uploaded video and poster before publishing.' })
+    const current = await getMovieById(req.params.id)
+    if (!current) return res.status(404).json({ error: 'Movie not found.' })
+    if (!current.published) {
+      return res.status(409).json({ error: 'A movie needs a successfully uploaded video and poster before publishing.' })
+    }
+    return res.json({ data: current })
   }
   res.json({ data: await getMovieById(req.params.id) })
 })
@@ -315,7 +338,7 @@ export const unpublishMovie = asyncHandler(async (req, res) => {
 })
 
 export const auditMovieVisibility = asyncHandler(async (_req, res) => {
-  const [rows] = await pool.execute(`
+  const [rows] = await readQuery(`
     SELECT id, title, publication_status, upload_status, video_url, poster_url
     FROM movies
   `)
@@ -346,7 +369,7 @@ export const auditMovieVisibility = asyncHandler(async (_req, res) => {
 })
 
 export const deleteMovie = asyncHandler(async (req, res) => {
-  const [rows] = await pool.execute('SELECT * FROM movies WHERE id=? LIMIT 1', [req.params.id])
+  const [rows] = await readQuery('SELECT * FROM movies WHERE id=? LIMIT 1', [req.params.id])
   if (!rows[0]) return res.status(404).json({ error: 'Movie not found.' })
   const assets = cloudinaryAssets(rows[0])
   await pool.execute('DELETE FROM movies WHERE id=?', [req.params.id])
@@ -365,11 +388,11 @@ export const deleteMovie = asyncHandler(async (req, res) => {
 })
 
 export const listGenres = asyncHandler(async (_req, res) => {
-  const [rows] = await pool.execute('SELECT id, name FROM genres ORDER BY name')
+  const [rows] = await readQuery('SELECT id, name FROM genres ORDER BY name')
   res.json({ data: rows })
 })
 
 export const listCategories = asyncHandler(async (_req, res) => {
-  const [rows] = await pool.execute('SELECT id, name, slug, description FROM categories ORDER BY name')
+  const [rows] = await readQuery('SELECT id, name, slug, description FROM categories ORDER BY name')
   res.json({ data: rows })
 })

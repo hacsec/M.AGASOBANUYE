@@ -15,6 +15,10 @@ export type ApiUser = {
 
 type ApiResponse<T> = { data: T; error?: string; pagination?: { pages: number } }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
 export const getAccessToken = () => window.localStorage.getItem(TOKEN_KEY)
 export const setAccessToken = (token: string) => window.localStorage.setItem(TOKEN_KEY, token)
 export const clearAccessToken = () => window.localStorage.removeItem(TOKEN_KEY)
@@ -101,13 +105,15 @@ export async function uploadMedia(kind: string, file: File, onProgress: (progres
       return
     }
     xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.timeout = ['video', 'trailer'].includes(kind) ? 660_000 : 150_000
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
     }
-    xhr.onerror = () => reject(new Error('Backend unavailable while uploading media. Check your connection and API URL.'))
+    xhr.onerror = () => reject(new Error('Network or CORS error contacting the backend. Check the API URL, backend availability, and allowed frontend origin.'))
+    xhr.ontimeout = () => reject(new Error('Media upload timed out. Check your connection and retry.'))
     xhr.onabort = () => reject(new Error('cancelled'))
     xhr.onload = () => {
-      let body: ApiResponse<{ url: string; publicId: string; resourceType: 'image' | 'video' }> = { data: { url: '', publicId: '', resourceType: 'image' } }
+      let body: unknown
       try {
         body = JSON.parse(xhr.responseText)
       } catch {
@@ -115,10 +121,34 @@ export async function uploadMedia(kind: string, file: File, onProgress: (progres
         return
       }
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(new Error(formatApiError(xhr.status, body.error)))
+        const message = isRecord(body) && typeof body.error === 'string' ? body.error : undefined
+        reject(new Error(formatApiError(xhr.status, message)))
         return
       }
-      resolve(body.data)
+      const data = isRecord(body) ? body.data : undefined
+      const expectedResourceType = ['video', 'trailer'].includes(kind) ? 'video' : 'image'
+      let secureUrl = false
+      if (isRecord(data) && typeof data.url === 'string') {
+        try {
+          secureUrl = new URL(data.url).protocol === 'https:'
+        } catch {
+          secureUrl = false
+        }
+      }
+      if (!isRecord(data)
+        || typeof data.url !== 'string'
+        || !secureUrl
+        || typeof data.publicId !== 'string'
+        || !data.publicId.trim()
+        || data.resourceType !== expectedResourceType) {
+        reject(new Error('The server returned incomplete or invalid media details.'))
+        return
+      }
+      resolve({
+        url: data.url,
+        publicId: data.publicId,
+        resourceType: expectedResourceType,
+      })
     }
     if (signal) {
       if (signal.aborted) {

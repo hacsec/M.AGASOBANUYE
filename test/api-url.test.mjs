@@ -19,6 +19,19 @@ test('uses the Vite proxy only outside production and rejects missing production
   assert.equal(normalizeApiBaseUrl(undefined, true), '')
   assert.throws(() => buildApiUrl('', '/auth/login'), /VITE_API_BASE_URL/)
   assert.throws(() => normalizeApiBaseUrl('/api', true), /absolute backend URL/)
+  assert.throws(
+    () => normalizeApiBaseUrl('http://localhost:4000/api', true),
+    /public HTTPS backend URL/,
+  )
+  assert.throws(
+    () => normalizeApiBaseUrl('https://127.0.0.1:4000/api', true),
+    /public HTTPS backend URL/,
+  )
+  assert.equal(normalizeApiBaseUrl('http://localhost:4000/api'), 'http://localhost:4000/api')
+  assert.throws(
+    () => normalizeApiBaseUrl('https://m-agasobanuye.vercel.app/api', true),
+    /not the Vercel frontend/,
+  )
 })
 
 test('formats API failures by status without exposing server details', () => {
@@ -26,6 +39,10 @@ test('formats API failures by status without exposing server details', () => {
   assert.equal(formatApiError(401), 'Invalid credentials or expired session.')
   assert.equal(formatApiError(403), 'Your account does not have permission to do that.')
   assert.equal(formatApiError(404), 'The requested API endpoint or resource was not found.')
+  assert.equal(formatApiError(408), 'The request timed out. Please try again.')
+  assert.equal(formatApiError(413), 'The uploaded file exceeds the backend size limit.')
+  assert.equal(formatApiError(502), 'The backend could not store media with Cloudinary.')
+  assert.equal(formatApiError(503), 'The backend service is temporarily unavailable.')
   assert.equal(formatApiError(500, 'private database error'), 'The server encountered an error. Please try again later.')
   assert.equal(formatApiError(400, 'Invalid login request.'), 'Invalid login request.')
 })

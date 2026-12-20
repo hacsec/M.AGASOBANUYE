@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken'
-import { pool } from '../config/db.js'
+import { readQuery } from '../config/db.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 
 export const authenticate = asyncHandler(async (req, res, next) => {
@@ -18,7 +18,7 @@ export const authenticate = asyncHandler(async (req, res, next) => {
     return res.status(401).json({ error: 'Invalid or expired access token.' })
   }
 
-  const [rows] = await pool.execute(
+  const [rows] = await readQuery(
     'SELECT id, full_name, email, role, profile_image, created_at FROM users WHERE id = ? LIMIT 1',
     [claims.sub],
   )

@@ -421,6 +421,21 @@ test('missing required movie fields are rejected before opening a transaction', 
   assert.equal(transactions.length, transactionCount)
 })
 
+test('movies cannot be published with invalid media URLs', async () => {
+  const transactionCount = transactions.length
+  const payload = moviePayload()
+  delete payload.poster
+  payload.posterUrl = 'file:///tmp/poster.jpg'
+  const response = await postMovie(payload)
+  const body = await response.json()
+
+  assert.equal(response.status, 409)
+  assert.match(body.error, /uploaded video and poster/)
+  assert.equal(transactions.length, transactionCount + 1)
+  assert.ok(transactions.at(-1).events.includes('rollback'))
+  assert.equal(transactions.at(-1).events.includes('commit'), false)
+})
+
 test('Cloudinary upload failure returns an error and does not start movie persistence', async (t) => {
   const restoreCloudinaryEnv = setMockCloudinaryConfig()
   const errorLog = t.mock.method(console, 'error', () => {})
@@ -432,10 +447,30 @@ test('Cloudinary upload failure returns an error and does not start movie persis
     const result = await uploadAsset('video', 'failed.mp4', 'video/mp4')
 
     assert.equal(upload.mock.callCount(), 1)
-    assert.equal(result.response.status, 500)
-    assert.equal(result.body.error, 'An unexpected server error occurred.')
+    assert.equal(result.response.status, 502)
+    assert.equal(result.body.error, 'Cloudinary could not store the uploaded media. Check the backend media-storage configuration and retry.')
     assert.equal(transactions.length, transactionCount)
     assert.equal(errorLog.mock.callCount(), 1)
+    assert.deepEqual(await readdir(uploadDirectory), [])
+  } finally {
+    restoreCloudinaryEnv()
+  }
+})
+
+test('invalid Cloudinary upload metadata is rejected and the orphaned asset is removed', async (t) => {
+  const restoreCloudinaryEnv = setMockCloudinaryConfig()
+  try {
+    t.mock.method(cloudinary.uploader, 'upload_large', async () => ({
+      secure_url: 'https://res.cloudinary.com/test-cloud/image/upload/asset.webp',
+      public_id: 'm-agasobanuye/videos/asset',
+      resource_type: 'image',
+    }))
+    const destroy = t.mock.method(cloudinary.uploader, 'destroy', async () => ({ result: 'ok' }))
+    const result = await uploadAsset('video', 'invalid-response.mp4', 'video/mp4')
+
+    assert.equal(result.response.status, 502)
+    assert.match(result.body.error, /could not store/)
+    assert.equal(destroy.mock.callCount(), 1)
     assert.deepEqual(await readdir(uploadDirectory), [])
   } finally {
     restoreCloudinaryEnv()

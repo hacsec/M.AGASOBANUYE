@@ -2,8 +2,11 @@
   "name": "M.AGASOBANUYE",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently --kill-others --names backend,frontend \"npm run dev --prefix backend\" \"vite\"",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test test/api-url.test.mjs"
@@ -15,14 +18,14 @@
     "lucide-react": "0.577.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-router-dom": "6.30.2",
     "tailwind-merge": "2.6.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.1",
     "@vitejs/plugin-react": "6.1.1",
+    "concurrently": "^9.2.5",
     "tailwindcss": "4.3.1",
     "typescript": "5.9.3",
-    "vite": "8.3.2"
+    "vite": "^8.4.4"
   }
 }

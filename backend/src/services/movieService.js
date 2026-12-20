@@ -1,4 +1,4 @@
-import { pool } from '../config/db.js'
+import { pool, readQuery } from '../config/db.js'
 
 const parseJson = (value, fallback = []) => {
   if (Array.isArray(value)) return value
@@ -14,13 +14,15 @@ export async function hydrateMovies(rows, executor = pool) {
   if (!rows.length) return []
   const ids = rows.map((movie) => movie.id)
   const placeholders = ids.map(() => '?').join(',')
-  const [genreRows] = await executor.execute(
+  const [genreRows] = await readQuery(
     `SELECT mg.movie_id, g.name FROM movie_genres mg JOIN genres g ON g.id = mg.genre_id WHERE mg.movie_id IN (${placeholders}) ORDER BY g.name`,
     ids,
+    executor,
   )
-  const [categoryRows] = await executor.execute(
+  const [categoryRows] = await readQuery(
     `SELECT mc.movie_id, c.slug FROM movie_categories mc JOIN categories c ON c.id = mc.category_id WHERE mc.movie_id IN (${placeholders}) ORDER BY c.slug`,
     ids,
+    executor,
   )
   const genresByMovie = new Map()
   for (const row of genreRows) {
@@ -80,7 +82,7 @@ export async function hydrateMovies(rows, executor = pool) {
 }
 
 export async function getMovieById(id, executor = pool) {
-  const [rows] = await executor.execute('SELECT * FROM movies WHERE id = ? LIMIT 1', [id])
+  const [rows] = await readQuery('SELECT * FROM movies WHERE id = ? LIMIT 1', [id], executor)
   if (!rows[0]) return null
   return (await hydrateMovies(rows, executor))[0]
 }
