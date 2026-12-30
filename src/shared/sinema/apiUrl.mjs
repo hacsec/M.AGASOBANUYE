@@ -1,6 +1,14 @@
 export function normalizeApiBaseUrl(value, isProduction = false) {
-  const configured = value?.trim().replace(/\/+$/, '')
-  if (!configured) return isProduction ? '' : '/api'
+  const rawConfigured = value?.trim().replace(/\/+$/, '')
+  const configured = rawConfigured?.endsWith('.onrender.com') && !rawConfigured.includes('://')
+    ? `https://${rawConfigured}`
+    : rawConfigured
+  if (!configured) {
+    if (isProduction) {
+      throw new Error('The backend API URL is not configured. Set VITE_API_BASE_URL before deploying the frontend.')
+    }
+    return '/api'
+  }
 
   if (configured.startsWith('/')) {
     if (isProduction || !/^\/api(?:\/api)*$/i.test(configured)) {

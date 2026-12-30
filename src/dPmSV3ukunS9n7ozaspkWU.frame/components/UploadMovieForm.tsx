@@ -1,9 +1,9 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { AlertCircle, Loader2, X } from 'lucide-react'
 import { catalog } from '../../shared/sinema/catalog'
 import type { Movie } from '../../shared/sinema/data'
-import { deleteUploadedMedia, saveMovie } from '../../shared/sinema/api'
+import { deleteUploadedMedia, getGenres, saveMovie } from '../../shared/sinema/api'
 import { findDuplicate, uploadFile, validateFile, type MediaKind, type UploadHandle } from '../../shared/sinema/uploads'
 import { DropZone, type Slot } from './DropZone'
 
@@ -20,8 +20,25 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [banner, setBanner] = useState('')
+  const [genreOptions, setGenreOptions] = useState<string[]>(GENRES)
   const handles = useRef<UploadHandle[]>([])
   const cancelRequested = useRef(false)
+  const previewsRef = useRef<string[]>([])
+
+  useEffect(() => {
+    let active = true
+    getGenres()
+      .then((rows) => {
+        if (active && rows.length) {
+          setGenreOptions([...new Set([...rows.map((row) => row.name), ...GENRES])])
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+      previewsRef.current.forEach((url) => URL.revokeObjectURL(url))
+    }
+  }, [])
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => {
     setF((s) => ({ ...s, [k]: v }))
@@ -32,7 +49,9 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
   const select = (k: MediaKind, file: File) => {
     const err = validateFile(k, file) ?? (k === 'video' && findDuplicate(file, movie?.id) ? `This file was already uploaded as “${findDuplicate(file, movie?.id)!.title}”.` : null)
     if (slots[k].preview) URL.revokeObjectURL(slots[k].preview!)
-    setSlot(k, { file, progress: 0, status: err ? 'error' : 'selected', error: err ?? undefined, preview: k === 'poster' || k === 'banner' ? URL.createObjectURL(file) : undefined })
+    const nextPreview = k === 'poster' || k === 'banner' ? URL.createObjectURL(file) : undefined
+    if (nextPreview) previewsRef.current.push(nextPreview)
+    setSlot(k, { file, progress: 0, status: err ? 'error' : 'selected', error: err ?? undefined, preview: nextPreview })
     setErrors((e) => ({ ...e, [k]: '' }))
     if (k === 'video' && !f.title) set('title', titleFromFile(file.name))
   }
@@ -172,7 +191,7 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
         <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-4 sm:px-8">
           <div className="min-w-0">
             <h2 className="truncate text-xl font-bold">{isNew ? 'Add new movie' : movie?.uploadStatus === 'failed' ? `Retry upload · ${movie.title}` : `Edit · ${movie?.title}`}</h2>
-            <p className="text-sm text-dim">Files go to SINEMA’s media storage. Viewers only see it once it is published and the video is ready.</p>
+            <p className="text-sm text-dim">Files go to M.AGASOBANUYE’s media storage. Viewers only see it once it is published and the video is ready.</p>
           </div>
           <button type="button" disabled={busy} onClick={onClose} aria-label="Close" className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/10 disabled:opacity-30"><X className="h-5 w-5" /></button>
         </div>
@@ -205,7 +224,7 @@ export function UploadMovieForm({ movie, onClose, onDone }: Props) {
 
               <Field label="Genre" required error={errors.genres}>
                 <div className="flex flex-wrap gap-2">
-                  {GENRES.map((g) => {
+                  {genreOptions.map((g) => {
                     const on = f.genres.includes(g)
                     return (
                       <button type="button" key={g} disabled={busy} onClick={() => set('genres', on ? f.genres.filter((x) => x !== g) : [...f.genres, g])} className={`rounded-md border px-2.5 py-1 text-xs font-medium ${on ? 'border-red bg-red/15 text-white' : 'border-line text-muted hover:border-white/30'}`}>

@@ -1,6 +1,11 @@
-import 'dotenv/config'
+import dotenv from 'dotenv'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import mysql from 'mysql2/promise'
 import { getCloudinary } from '../src/config/cloudinary.js'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+dotenv.config({ path: path.resolve(here, '../.env') })
 
 const connection = await mysql.createConnection({
   host: process.env.DB_HOST,
@@ -8,7 +13,7 @@ const connection = await mysql.createConnection({
   database: process.env.DB_NAME,
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD || '',
-  ssl: process.env.DB_SSL?.toLowerCase() !== 'false'
+  ssl: process.env.DB_SSL?.trim().toLowerCase() !== 'false'
     ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
     : undefined,
 })

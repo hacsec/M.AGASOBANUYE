@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Header } from '../shared/sinema/Header'
 import { Footer } from '../shared/sinema/Footer'
 import { MovieCarousel } from '../shared/sinema/MovieCarousel'
@@ -13,6 +13,10 @@ export default function Home(props: Props) {
   const movies = useCatalog()
   const catalogStatus = useCatalogStatus()
   const rows = homeRows(movies)
+
+  useEffect(() => {
+    void catalog.refreshPublic()
+  }, [])
   return (
     <div className="min-h-full bg-ink text-white">
       <Header active="home" signedIn={signedIn} isAdmin={isAdmin} onNav={onNav} />

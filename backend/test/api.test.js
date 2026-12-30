@@ -22,7 +22,12 @@ process.env.DB_USER = 'api_test'
 process.env.DB_PASSWORD = 'api-test-only'
 process.env.DB_SSL = 'false'
 process.env.JWT_SECRET = 'api-test-only-secret-not-for-production'
-process.env.CLIENT_ORIGIN = 'https://configured.example/'
+process.env.CLIENT_ORIGIN = 'https://configured.example/,m-agasobanuye-frontend.onrender.com'
+process.env.SMTP_HOST = 'smtp.example.invalid'
+process.env.SMTP_PORT = '587'
+process.env.SMTP_USER = 'smtp-test-user'
+process.env.SMTP_PASSWORD = 'smtp-test-password'
+process.env.MAIL_FROM = 'no-reply@example.invalid'
 process.env.UPLOAD_TMP_DIR = uploadDirectory
 process.env.CLOUDINARY_CLOUD_NAME = ''
 process.env.CLOUDINARY_API_KEY = ''
@@ -414,6 +419,16 @@ test('authentication validates input, hashes registrations, and issues tokens fo
   assert.equal(existingLogin.status, 200)
   assert.equal((await existingLogin.json()).data.user.id, userId)
 
+  const adminLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@example.invalid', password: 'valid-password-123' }),
+  })
+  const adminSession = await adminLogin.json()
+  assert.equal(adminLogin.status, 200)
+  assert.equal(adminSession.data.user.role, 'admin')
+  assert.equal(jwt.verify(adminSession.data.token, process.env.JWT_SECRET).role, 'admin')
+
   const registered = await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -501,7 +516,12 @@ test('transient database failures return safe 503 responses without crashing the
 })
 
 test('CORS allows the deployed frontend, configured origin, localhost, and upload preflight', async () => {
-  for (const origin of ['https://m-agasobanuye.vercel.app', 'https://configured.example', 'http://localhost:5173']) {
+  for (const origin of [
+    'https://m-agasobanuye.vercel.app',
+    'https://configured.example',
+    'https://m-agasobanuye-frontend.onrender.com',
+    'http://localhost:5173',
+  ]) {
     const response = await fetch(`${baseUrl}/api/health`, { headers: { origin } })
     assert.equal(response.headers.get('access-control-allow-origin'), origin)
   }

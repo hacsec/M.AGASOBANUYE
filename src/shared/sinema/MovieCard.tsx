@@ -24,7 +24,7 @@ export function MovieCard({ movie, onNav, className = '' }: Props) {
           <p className="truncate text-sm font-semibold sm:text-base">{movie.title}</p>
           <div className="mt-1 flex items-center justify-between text-xs text-muted">
             <span className="flex items-center gap-1 font-semibold text-white">
-              <Star className="h-3.5 w-3.5 fill-gold text-gold" /> {movie.rating.toFixed(1)}
+              <Star className="h-3.5 w-3.5 fill-gold text-gold" /> {movie.rating > 0 ? movie.rating.toFixed(1) : 'New'}
             </span>
             <span>{movie.year}</span>
           </div>

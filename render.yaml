@@ -1,6 +1,7 @@
 services:
   - type: web
-    name: m-agasobanuye-api
+    name: M.AGASOBANUYE
+    branch: main
     runtime: node
     rootDir: backend
     buildCommand: npm ci
@@ -10,7 +11,10 @@ services:
       - key: NODE_ENV
         value: production
       - key: CLIENT_ORIGIN
-        sync: false
+        fromService:
+          type: web
+          name: m-agasobanuye-frontend
+          property: host
       - key: JWT_SECRET
         generateValue: true
       - key: DB_HOST
@@ -37,9 +41,20 @@ services:
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false
 
   - type: web
     name: m-agasobanuye-frontend
+    branch: main
     runtime: static
     rootDir: .
     buildCommand: npm ci && npm run build
@@ -50,4 +65,7 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_BASE_URL
-        sync: false
+        fromService:
+          type: web
+          name: M.AGASOBANUYE
+          property: host

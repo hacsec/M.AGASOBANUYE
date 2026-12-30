@@ -30,7 +30,6 @@ export function MovieManagement({ filter, onFilter, onEdit, onToast, onNav }: Pr
     setActionError('')
     try {
       catalog.upsert(await updateMovieStatus(m.id, 'publish'))
-      await catalog.refreshPublic()
       await catalog.refreshAdmin()
       onToast(`“${m.title}” is live on the homepage, in ${CATEGORY_LABEL[m.type]} and in search.`)
     } catch (error) {
@@ -41,7 +40,6 @@ export function MovieManagement({ filter, onFilter, onEdit, onToast, onNav }: Pr
     setActionError('')
     try {
       catalog.upsert(await updateMovieStatus(m.id, 'unpublish'))
-      await catalog.refreshPublic()
       await catalog.refreshAdmin()
       onToast(`“${m.title}” is hidden from viewers.`)
     } catch (error) {
@@ -220,7 +218,7 @@ function PreviewModal({ movie: m, onClose, onPublish, onUnpublish, onOpen }: { m
           <>
             {m.backdrop && <img src={m.backdrop} alt="" className="h-full w-full object-cover opacity-60" />}
             <p className="absolute inset-0 grid place-items-center text-sm font-medium">
-              {ready ? 'Sample title · plays its preview on the Watch screen' : m.uploadStatus === 'failed' ? 'Upload failed · no playable video' : 'Video is processing…'}
+              {ready ? 'No playable video attached yet.' : m.uploadStatus === 'failed' ? 'Upload failed · no playable video' : 'Video is processing…'}
             </p>
           </>
         )}

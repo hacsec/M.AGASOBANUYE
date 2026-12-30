@@ -73,7 +73,7 @@ export function HeroBanner({ loading, error, onRetry, onNav, watchlist = [], onT
             <h1 className="font-display text-6xl leading-[0.9] tracking-wide sm:text-7xl lg:text-8xl">{m.title}</h1>
             <p className="mt-4 text-base text-white/85 sm:text-lg">{m.description}</p>
             <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-white/90">
-              <span className="flex items-center gap-1.5 font-semibold"><Star className="h-4 w-4 fill-gold text-gold" /> {m.rating}/10</span>
+              <span className="flex items-center gap-1.5 font-semibold"><Star className="h-4 w-4 fill-gold text-gold" /> {m.rating > 0 ? `${m.rating.toFixed(1)}/5` : 'New'}</span>
               <span className="flex items-center gap-1.5"><Calendar className="h-4 w-4 text-muted" /> {m.year}</span>
               <span className="flex items-center gap-1.5"><Clock className="h-4 w-4 text-muted" /> {m.duration}</span>
               {m.genres.map((g) => (

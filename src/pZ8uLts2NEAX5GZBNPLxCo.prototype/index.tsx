@@ -8,8 +8,9 @@ import LoginRegister from '../aMT92dosQWPhAMcFY3T7iP.frame'
 import Profile from '../qmg3grgqzYB2nJ8bRv3X5b.frame'
 import AdminDashboard from '../dPmSV3ukunS9n7ozaspkWU.frame'
 import type { NavTarget } from '../shared/sinema/data'
-import { clearAccessToken, getAccessToken, getCurrentUser, signOut } from '../shared/sinema/api'
+import { addFavorite, getAccessToken, getCurrentUser, getFavorites, getSubscriptions, removeFavorite, signOut } from '../shared/sinema/api'
 import type { ApiUser } from '../shared/sinema/api'
+import { setCurrentUser } from '../shared/sinema/auth'
 import { catalog } from '../shared/sinema/catalog'
 
 const HOME = 'i54MXPvWGn1arufjEEXPaS'
@@ -42,7 +43,18 @@ export default function Sinema(props: Props) {
   const [route, setRoute] = useState<NavTarget>(() => initialRoute(start))
   const [user, setUser] = useState<ApiUser | null>(null)
   const [watchlist, setWatchlist] = useState<string[]>([])
+  const [hasActiveSubscription, setHasActiveSubscription] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
+
+  const syncUserSessionData = async () => {
+    try {
+      const [favorites, subs] = await Promise.all([getFavorites(), getSubscriptions()])
+      setWatchlist(favorites.map((item) => item.id))
+      setHasActiveSubscription(subs.some((sub) => sub.status === 'active'))
+    } catch {
+      // Keep non-fatal; individual screens will surface API errors when opened
+    }
+  }
 
   useEffect(() => {
     void catalog.refreshPublic()
@@ -54,9 +66,14 @@ export default function Sinema(props: Props) {
     let active = true
     if (getAccessToken()) {
       getCurrentUser().then((currentUser) => {
-        if (active) setUser(currentUser)
+        if (!active) return
+        setUser(currentUser)
+        setCurrentUser(currentUser)
+        void syncUserSessionData()
       }).catch(() => {
-        if (active) clearAccessToken()
+        if (!active) return
+        setUser(null)
+        setCurrentUser(null)
       })
     }
     return () => {
@@ -75,43 +92,71 @@ export default function Sinema(props: Props) {
     if (t.to === 'admin' && !isAdmin) return setRoute({ to: 'home' })
     setRoute(t)
   }
-  const toggleWatchlist = (id: string) => {
-    if (!signedIn) return setRoute({ to: 'auth', mode: 'login' })
-    setWatchlist((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))
+  const toggleWatchlist = async (id: string) => {
+    if (!signedIn) {
+      setRoute({ to: 'auth', mode: 'login' })
+      return
+    }
+    const exists = watchlist.includes(id)
+    setWatchlist((list) => (exists ? list.filter((x) => x !== id) : [...list, id]))
+    try {
+      if (exists) await removeFavorite(id)
+      else await addFavorite(id)
+    } catch {
+      // Revert optimistic update if the server rejected the request
+      setWatchlist((list) => (exists ? (list.includes(id) ? list : [...list, id]) : list.filter((x) => x !== id)))
+    }
   }
   const common = { signedIn, isAdmin, onNav }
 
   let screen: React.ReactNode
   switch (route.to) {
     case 'details':
-      screen = <MovieDetails {...common} movieId={route.id} watchlist={watchlist} onToggleWatchlist={toggleWatchlist} />
+      screen = <MovieDetails {...common} movieId={route.id} watchlist={watchlist} onToggleWatchlist={(id) => void toggleWatchlist(id)} />
       break
     case 'watch':
-      screen = <Watch movieId={route.id} state="playing" onNav={onNav} />
+      screen = <Watch movieId={route.id} signedIn={signedIn} isAdmin={isAdmin} hasActiveSubscription={hasActiveSubscription} state="playing" onNav={onNav} />
       break
     case 'browse':
       screen = <Browse {...common} category={route.category ?? 'all'} query={route.query ?? ''} genre={route.genre ?? ''} />
       break
     case 'auth':
-      screen = <LoginRegister mode={route.mode} onNav={onNav} onAuthed={(authenticatedUser) => {
+      screen = <LoginRegister mode={route.mode} resetToken={route.resetToken} onNav={onNav} onAuthed={(authenticatedUser) => {
         setUser(authenticatedUser)
+        setCurrentUser(authenticatedUser)
+        void syncUserSessionData()
         setRoute(authenticatedUser.role === 'admin' ? { to: 'admin' } : { to: 'home' })
       }} />
       break
     case 'profile':
-      screen = <Profile user={user ?? undefined} isAdmin={isAdmin} tab={route.tab ?? 'watchlist'} onNav={onNav} watchlist={watchlist} onToggleWatchlist={toggleWatchlist} onSignOut={() => {
-        void signOut().catch((error) => console.error('Sign-out request failed:', error)).finally(() => {
-          setUser(null)
-          setRoute({ to: 'home' })
-          void catalog.refreshPublic()
-        })
-      }} />
+      screen = <Profile
+        user={user ?? undefined}
+        isAdmin={isAdmin}
+        tab={route.tab ?? 'watchlist'}
+        onNav={onNav}
+        watchlist={watchlist}
+        onToggleWatchlist={(id) => void toggleWatchlist(id)}
+        onUserUpdated={(updatedUser) => {
+          setUser(updatedUser)
+          setCurrentUser(updatedUser)
+        }}
+        onSignOut={() => {
+          void signOut().catch((error) => console.error('Sign-out request failed:', error)).finally(() => {
+            setUser(null)
+            setCurrentUser(null)
+            setWatchlist([])
+            setHasActiveSubscription(false)
+            setRoute({ to: 'home' })
+            void catalog.refreshPublic()
+          })
+        }}
+      />
       break
     case 'admin':
       screen = <AdminDashboard onNav={onNav} />
       break
     default:
-      screen = <Home {...common} watchlist={watchlist} onToggleWatchlist={toggleWatchlist} />
+      screen = <Home {...common} watchlist={watchlist} onToggleWatchlist={(id) => void toggleWatchlist(id)} />
   }
 
   return (
@@ -122,6 +167,12 @@ export default function Sinema(props: Props) {
 }
 
 function initialRoute(start?: string): NavTarget {
+  const resetToken = new URLSearchParams(window.location.search).get('resetToken')
+  if (resetToken) {
+    window.history.replaceState(null, '', window.location.pathname)
+    return { to: 'auth', mode: 'reset', resetToken }
+  }
+
   switch (start) {
     case DETAILS: return { to: 'details', id: 'iron-savanna' }
     case WATCH: return { to: 'watch', id: 'iron-savanna' }

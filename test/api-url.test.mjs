@@ -6,6 +6,7 @@ test('normalizes backend URLs with optional trailing or duplicate API prefixes',
   assert.equal(normalizeApiBaseUrl('https://api.example.com/'), 'https://api.example.com/api')
   assert.equal(normalizeApiBaseUrl('https://api.example.com/api/'), 'https://api.example.com/api')
   assert.equal(normalizeApiBaseUrl('https://api.example.com/api/api'), 'https://api.example.com/api')
+  assert.equal(normalizeApiBaseUrl('m-agasobanuye-api.onrender.com', true), 'https://m-agasobanuye-api.onrender.com/api')
 })
 
 test('keeps API paths singular when a caller includes an API prefix', () => {
@@ -16,7 +17,10 @@ test('keeps API paths singular when a caller includes an API prefix', () => {
 
 test('uses the Vite proxy only outside production and rejects missing production configuration', () => {
   assert.equal(normalizeApiBaseUrl(undefined), '/api')
-  assert.equal(normalizeApiBaseUrl(undefined, true), '')
+  assert.throws(
+    () => normalizeApiBaseUrl(undefined, true),
+    /The backend API URL is not configured/,
+  )
   assert.throws(() => buildApiUrl('', '/auth/login'), /VITE_API_BASE_URL/)
   assert.throws(() => normalizeApiBaseUrl('/api', true), /absolute backend URL/)
   assert.throws(

@@ -23,14 +23,15 @@ const configuredOrigins = (process.env.CLIENT_ORIGIN || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean)
-const origins = new Set([
-  ...configuredOrigins.map((origin) => {
+  .map((origin) => {
     try {
-      return new URL(origin).origin
+      return new URL(origin.includes('://') ? origin : `https://${origin}`).origin
     } catch {
       return origin.replace(/\/+$/, '')
     }
-  }),
+  })
+const origins = new Set([
+  ...configuredOrigins,
   'https://m-agasobanuye.vercel.app',
   'http://localhost:5173',
   'http://127.0.0.1:5173',

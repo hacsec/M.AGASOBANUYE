@@ -10,7 +10,15 @@ import {
   unpublishMovie,
   updateMovie,
 } from '../controllers/movieController.js'
-import { dashboard, listUsers } from '../controllers/adminController.js'
+import {
+  createGenre,
+  dashboard,
+  deleteAdminReview,
+  deleteGenre,
+  listAdminReviews,
+  listUsers,
+  updateUserRole,
+} from '../controllers/adminController.js'
 import { authenticate } from '../middleware/authMiddleware.js'
 import { requireAdmin } from '../middleware/adminMiddleware.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
@@ -42,6 +50,11 @@ const movieValidation = [
 router.use(authenticate, requireAdmin)
 router.get('/dashboard', asyncHandler(dashboard))
 router.get('/users', asyncHandler(listUsers))
+router.patch('/users/:id/role', param('id').isUUID(), body('role').isIn(['admin', 'user']), asyncHandler(updateUserRole))
+router.post('/genres', body('name').isString().trim().isLength({ min: 1, max: 80 }), asyncHandler(createGenre))
+router.delete('/genres/:id', param('id').isInt({ min: 1 }), asyncHandler(deleteGenre))
+router.get('/reviews', asyncHandler(listAdminReviews))
+router.delete('/reviews/:id', param('id').isInt({ min: 1 }), asyncHandler(deleteAdminReview))
 router.get('/movies', asyncHandler(listAdminMovies))
 router.get('/movies/audit/visibility', asyncHandler(auditMovieVisibility))
 router.post('/movies', movieValidation, asyncHandler(createMovie))

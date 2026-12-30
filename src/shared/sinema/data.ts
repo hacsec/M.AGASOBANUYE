@@ -72,12 +72,19 @@ export const CATEGORY_LABEL: Record<string, string> = {
 export const formatViews = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n)
 
+export const formatRating = (rating: number) => (rating > 0 ? rating.toFixed(1) : 'New')
+
+export const initialsOf = (name?: string | null) => {
+  if (!name?.trim()) return 'U'
+  return name.trim().split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()
+}
+
 export type NavTarget =
   | { to: 'home' }
   | { to: 'browse'; category?: string; query?: string; genre?: string }
   | { to: 'details'; id: string }
   | { to: 'watch'; id: string }
-  | { to: 'auth'; mode: 'login' | 'register' }
+  | { to: 'auth'; mode: 'login' | 'register' | 'forgot' | 'reset'; resetToken?: string }
   | { to: 'profile'; tab?: 'watchlist' | 'history' | 'account' }
   | { to: 'admin' }
 

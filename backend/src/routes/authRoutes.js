@@ -1,7 +1,16 @@
 import { Router } from 'express'
 import { body } from 'express-validator'
 import rateLimit from 'express-rate-limit'
-import { changePassword, login, logout, me, register, updateProfile } from '../controllers/authController.js'
+import {
+  changePassword,
+  forgotPassword,
+  login,
+  logout,
+  me,
+  register,
+  resetPassword,
+  updateProfile,
+} from '../controllers/authController.js'
 import { authenticate } from '../middleware/authMiddleware.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 
@@ -26,6 +35,17 @@ router.post('/login',
   body('email').isEmail().normalizeEmail(),
   body('password').isString().isLength({ min: 1, max: 128 }),
   asyncHandler(login),
+)
+router.post('/forgot-password',
+  authLimiter,
+  body('email').isEmail().normalizeEmail(),
+  asyncHandler(forgotPassword),
+)
+router.post('/reset-password',
+  authLimiter,
+  body('token').isString().isHexadecimal().isLength({ min: 64, max: 64 }),
+  body('password').isString().isLength({ min: 10, max: 128 }),
+  asyncHandler(resetPassword),
 )
 router.post('/logout', authenticate, logout)
 router.get('/me', authenticate, asyncHandler(me))

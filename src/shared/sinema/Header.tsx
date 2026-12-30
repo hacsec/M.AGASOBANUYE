@@ -1,7 +1,9 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Bell, Menu, Search, UserPlus, X, Play, LayoutDashboard } from 'lucide-react'
 import { AnimatePresence, motion } from 'framer-motion'
-import type { Nav } from './data'
+import { initialsOf, type Nav } from './data'
+import { useCurrentUser } from './auth'
+import { useCatalog, isPublic } from './catalog'
 
 type Props = {
   active?: string
@@ -20,16 +22,38 @@ const LINKS = [
   { key: 'agasobanuye', label: 'Agasobanuye' },
 ]
 
-const NOTES = [
-  { t: 'Queen of the Hills — new episode', s: 'Episode 4 is now streaming', time: '2h' },
-  { t: 'Shadow Protocol (Agasobanuye)', s: 'Narrated by Didier Muhire, just added', time: '1d' },
-  { t: 'Continue watching Neon District', s: '47 minutes left', time: '2d' },
-]
-
 export function Header({ active = 'home', signedIn = false, isAdmin = false, onNav, initialQuery = '', solid = false }: Props) {
+  const user = useCurrentUser()
+  const movies = useCatalog()
   const [q, setQ] = useState(initialQuery)
   const [open, setOpen] = useState(false)
   const [bell, setBell] = useState(false)
+  const bellRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setQ(initialQuery)
+  }, [initialQuery])
+
+  useEffect(() => {
+    if (!bell) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(event.target as Node)) setBell(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBell(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [bell])
+
+  const recentMovies = movies
+    .filter(isPublic)
+    .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
+    .slice(0, 3)
 
   const go = (key: string) => {
     setOpen(false)
@@ -45,11 +69,11 @@ export function Header({ active = 'home', signedIn = false, isAdmin = false, onN
   return (
     <header className={`sticky top-0 z-40 border-b border-white/5 ${solid ? 'bg-ink' : 'bg-ink/85 backdrop-blur-md'}`}>
       <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-4 px-4 sm:px-6 lg:gap-6 lg:px-10">
-        <button onClick={() => go('home')} className="flex shrink-0 items-center gap-2" aria-label="SINEMA home">
+        <button onClick={() => go('home')} className="flex shrink-0 items-center gap-2" aria-label="M.AGASOBANUYE home">
           <span className="grid h-8 w-8 place-items-center rounded-md bg-red">
             <Play className="h-4 w-4 fill-white text-white" />
           </span>
-          <span className="font-display text-[28px] leading-none tracking-wide">
+          <span className="font-display text-[24px] leading-none tracking-wide sm:text-[28px]">
             M.<span className="text-red">AGASOBANUYE</span>
           </span>
         </button>
@@ -81,10 +105,14 @@ export function Header({ active = 'home', signedIn = false, isAdmin = false, onN
         </form>
 
         <div className="ml-auto flex items-center gap-2 md:ml-0">
-          <div className="relative">
-            <button onClick={() => setBell((b) => !b)} className="relative grid h-9 w-9 place-items-center rounded-full text-white hover:bg-white/10" aria-label="Notifications">
+          <div ref={bellRef} className="relative">
+            <button onClick={() => setBell((b) => !b)} className="relative grid h-9 w-9 place-items-center rounded-full text-white hover:bg-white/10" aria-label="Notifications" aria-expanded={bell}>
               <Bell className="h-5 w-5" />
-              <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-red px-1 text-[10px] font-bold">3</span>
+              {recentMovies.length > 0 && (
+                <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-red px-1 text-[10px] font-bold">
+                  {recentMovies.length}
+                </span>
+              )}
             </button>
             <AnimatePresence>
               {bell && (
@@ -93,19 +121,28 @@ export function Header({ active = 'home', signedIn = false, isAdmin = false, onN
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
                   transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                  className="absolute right-0 top-11 w-80 overflow-hidden rounded-xl border border-line bg-coal shadow-2xl"
+                  className="absolute right-0 top-11 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-coal shadow-2xl"
                 >
-                  <div className="border-b border-line px-4 py-3 text-sm font-semibold">Notifications</div>
-                  {NOTES.map((n) => (
-                    <div key={n.t} className="flex gap-3 border-b border-line/60 px-4 py-3 last:border-0">
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-red" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium">{n.t}</p>
-                        <p className="text-xs text-dim">{n.s}</p>
-                      </div>
-                      <span className="text-xs text-dim">{n.time}</span>
-                    </div>
-                  ))}
+                  <div className="border-b border-line px-4 py-3 text-sm font-semibold">Latest releases</div>
+                  {recentMovies.length === 0 ? (
+                    <p className="px-4 py-5 text-sm text-dim">No new releases right now.</p>
+                  ) : (
+                    recentMovies.map((movie) => (
+                      <button
+                        key={movie.id}
+                        onClick={() => { setBell(false); onNav?.({ to: 'details', id: movie.id }) }}
+                        className="flex w-full gap-3 border-b border-line/60 px-4 py-3 text-left last:border-0 hover:bg-white/5"
+                      >
+                        <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-red" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">{movie.title}</p>
+                          <p className="truncate text-xs text-dim">
+                            {movie.narrator ? `Narrated by ${movie.narrator}` : `${movie.year} · ${movie.duration}`}
+                          </p>
+                        </div>
+                      </button>
+                    ))
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -118,8 +155,12 @@ export function Header({ active = 'home', signedIn = false, isAdmin = false, onN
                   <LayoutDashboard className="h-4 w-4" /> Admin
                 </button>
               )}
-              <button onClick={() => onNav?.({ to: 'profile' })} className="grid h-9 w-9 place-items-center rounded-full bg-red text-sm font-bold" aria-label="Profile">
-                AU
+              <button onClick={() => onNav?.({ to: 'profile' })} className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-red text-sm font-bold" aria-label="Profile">
+                {user?.profileImage ? (
+                  <img src={user.profileImage} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  initialsOf(user?.fullName)
+                )}
               </button>
             </>
           ) : (
@@ -133,7 +174,7 @@ export function Header({ active = 'home', signedIn = false, isAdmin = false, onN
             </>
           )}
 
-          <button onClick={() => setOpen((o) => !o)} className="grid h-9 w-9 place-items-center rounded-full hover:bg-white/10 lg:hidden" aria-label="Menu">
+          <button onClick={() => setOpen((o) => !o)} className="grid h-9 w-9 place-items-center rounded-full hover:bg-white/10 lg:hidden" aria-label="Menu" aria-expanded={open}>
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
@@ -160,10 +201,15 @@ export function Header({ active = 'home', signedIn = false, isAdmin = false, onN
                   {l.label}
                 </button>
               ))}
+              {signedIn && isAdmin && (
+                <button onClick={() => { setOpen(false); onNav?.({ to: 'admin' }) }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-base font-medium text-muted hover:text-white sm:hidden">
+                  <LayoutDashboard className="h-4 w-4" /> Admin Console
+                </button>
+              )}
               {!signedIn && (
                 <div className="flex gap-2 pt-3 sm:hidden">
-                  <button onClick={() => onNav?.({ to: 'auth', mode: 'login' })} className="flex-1 rounded-lg border border-white/30 py-2.5 text-sm font-semibold">Login</button>
-                  <button onClick={() => onNav?.({ to: 'auth', mode: 'register' })} className="flex-1 rounded-lg bg-red py-2.5 text-sm font-semibold">Register</button>
+                  <button onClick={() => { setOpen(false); onNav?.({ to: 'auth', mode: 'login' }) }} className="flex-1 rounded-lg border border-white/30 py-2.5 text-sm font-semibold">Login</button>
+                  <button onClick={() => { setOpen(false); onNav?.({ to: 'auth', mode: 'register' }) }} className="flex-1 rounded-lg bg-red py-2.5 text-sm font-semibold">Register</button>
                 </div>
               )}
             </div>

@@ -35,7 +35,7 @@ try {
   const tables = tableRows.map(({ TABLE_NAME }) => TABLE_NAME)
   const requiredTables = [
     'users', 'genres', 'categories', 'movies', 'movie_genres', 'movie_categories',
-    'favorites', 'reviews', 'watch_history', 'subscriptions', 'payments',
+    'favorites', 'reviews', 'watch_history', 'subscriptions', 'payments', 'password_reset_tokens',
   ]
   const result = {
     configuredDatabase: process.env.DB_NAME,

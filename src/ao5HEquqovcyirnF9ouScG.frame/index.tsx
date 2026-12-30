@@ -1,44 +1,80 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { SearchX, SlidersHorizontal, X } from 'lucide-react'
 import { Header } from '../shared/sinema/Header'
 import { Footer } from '../shared/sinema/Footer'
 import { MovieCard } from '../shared/sinema/MovieCard'
-import { CATEGORY_LABEL, type Nav } from '../shared/sinema/data'
-import { catalog, useCatalog, useCatalogStatus, moviesInCategory } from '../shared/sinema/catalog'
+import { CATEGORY_LABEL, type Movie, type Nav } from '../shared/sinema/data'
+import { getGenres, queryPublicMovies } from '../shared/sinema/api'
 
 type Props = Partial<typeof args> & { onNav?: Nav }
+
+const DEFAULT_GENRES = ['Action', 'Drama', 'Comedy', 'Thriller', 'Sci-Fi', 'Crime', 'Adventure', 'History', 'Family', 'Horror', 'Romance']
+const CURRENT_YEAR = new Date().getFullYear()
+const YEAR_OPTIONS = Array.from({ length: Math.max(10, CURRENT_YEAR - 2015 + 1) }, (_, idx) => CURRENT_YEAR - idx)
 
 export default function Browse(props: Props) {
   const { category, query, genre, signedIn, isAdmin, onNav } = { ...args, ...props }
   const [cat, setCat] = useState(category)
   const [g, setG] = useState(genre)
-  const [sort, setSort] = useState('popular')
+  const [sort, setSort] = useState<'popular' | 'rating' | 'newest'>('popular')
   const [year, setYear] = useState('any')
   const [page, setPage] = useState(1)
   const [showFilters, setShowFilters] = useState(false)
-  const movies = useCatalog()
-  const catalogStatus = useCatalogStatus()
+  const [results, setResults] = useState<Movie[]>([])
+  const [total, setTotal] = useState(0)
+  const [pages, setPages] = useState(1)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [genres, setGenres] = useState<string[]>(DEFAULT_GENRES)
+  const [reloadTick, setReloadTick] = useState(0)
 
-  useEffect(() => { setCat(category); setG(genre); setPage(1) }, [category, genre, query])
   useEffect(() => {
-    void catalog.refreshPublic({
-      q: query,
+    setCat(category)
+    setG(genre)
+    setPage(1)
+  }, [category, genre, query])
+
+  useEffect(() => {
+    let active = true
+    getGenres()
+      .then((rows) => {
+        if (active && rows.length) setGenres(rows.map((row) => row.name))
+      })
+      .catch(() => {
+        // Fall back to default genre list when lookup fails
+      })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setError(null)
+    queryPublicMovies({
+      q: query || undefined,
       genre: g || undefined,
       year: year !== 'any' ? Number(year) : undefined,
       category: cat,
-      sort: sort === 'newest' ? 'newest' : sort === 'rating' ? 'rating' : 'popular',
+      sort,
+      page,
+      limit: 24,
     })
-  }, [cat, g, year, query, sort])
+      .then((res) => {
+        if (!active) return
+        setResults(res.movies)
+        setTotal(res.total)
+        setPages(Math.max(1, res.pages))
+        setLoading(false)
+      })
+      .catch((err) => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Unable to load movies.')
+        setLoading(false)
+      })
+    return () => { active = false }
+  }, [cat, g, year, query, sort, page, reloadTick])
 
-  const results = useMemo(() => {
-    let list = moviesInCategory(movies, cat)
-    return [...list].sort((a, b) => (sort === 'rating' ? b.rating - a.rating : sort === 'newest' ? b.year - a.year : b.views - a.views))
-  }, [movies, cat, sort])
-
-  const PER = 12
-  const pages = Math.max(1, Math.ceil(results.length / PER))
-  const shown = results.slice((page - 1) * PER, page * PER)
-  const heading = query ? `Results for “${query}”` : g ? `${g} · ${CATEGORY_LABEL[cat]}` : CATEGORY_LABEL[cat]
+  const heading = query ? `Results for “${query}”` : g ? `${g} · ${CATEGORY_LABEL[cat] ?? 'All Movies'}` : CATEGORY_LABEL[cat] ?? 'All Movies'
   const active = query ? '' : cat === 'all' ? 'movie' : cat
 
   return (
@@ -48,10 +84,10 @@ export default function Browse(props: Props) {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold sm:text-4xl">{heading}</h1>
-            <p className="mt-1 text-sm text-dim">{results.length} {results.length === 1 ? 'title' : 'titles'}</p>
+            <p className="mt-1 text-sm text-dim">{total} {total === 1 ? 'title' : 'titles'}</p>
           </div>
           <div className="flex items-center gap-2">
-            <select value={sort} onChange={(e) => setSort(e.target.value)} className="rounded-lg border border-line bg-coal px-3 py-2 text-sm">
+            <select value={sort} onChange={(e) => { setSort(e.target.value as 'popular' | 'rating' | 'newest'); setPage(1) }} className="rounded-lg border border-line bg-coal px-3 py-2 text-sm">
               <option value="popular">Most watched</option>
               <option value="rating">Top rated</option>
               <option value="newest">Newest</option>
@@ -72,7 +108,7 @@ export default function Browse(props: Props) {
 
         <div className={`${showFilters ? 'flex' : 'hidden'} mt-4 flex-wrap items-center gap-2 border-b border-line pb-5 md:flex`}>
           <span className="mr-1 text-sm text-dim">Genre</span>
-          {GENRES.map((x) => (
+          {genres.map((x) => (
             <button key={x} onClick={() => { setG(g === x ? '' : x); setPage(1) }} className={`rounded-md border px-3 py-1.5 text-xs font-medium ${g === x ? 'border-red bg-red/15 text-white' : 'border-line text-muted hover:border-white/30'}`}>
               {x}
             </button>
@@ -80,30 +116,34 @@ export default function Browse(props: Props) {
           <span className="ml-3 mr-1 text-sm text-dim">Year</span>
           <select value={year} onChange={(e) => { setYear(e.target.value); setPage(1) }} className="rounded-md border border-line bg-coal px-2 py-1.5 text-xs">
             <option value="any">Any</option>
-            {[2025, 2024, 2023].map((y) => <option key={y} value={y}>{y}</option>)}
+            {YEAR_OPTIONS.map((y) => <option key={y} value={y}>{y}</option>)}
           </select>
           {(g || year !== 'any') && (
-            <button onClick={() => { setG(''); setYear('any') }} className="ml-2 flex items-center gap-1 text-xs text-red hover:text-white"><X className="h-3.5 w-3.5" /> Clear</button>
+            <button onClick={() => { setG(''); setYear('any'); setPage(1) }} className="ml-2 flex items-center gap-1 text-xs text-red hover:text-white"><X className="h-3.5 w-3.5" /> Clear</button>
           )}
         </div>
 
-        {catalogStatus.loading ? (
-          <p role="status" className="py-24 text-center text-sm text-dim">Loading movies…</p>
-        ) : catalogStatus.error ? (
-          <div className="grid place-items-center py-24 text-center">
-            <p role="alert" className="text-sm text-red">{catalogStatus.error}</p>
-            <button onClick={() => void catalog.refreshPublic()} className="mt-4 rounded-full bg-red px-6 py-2.5 text-sm font-semibold">Try again</button>
+        {loading ? (
+          <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {Array.from({ length: 12 }).map((_, idx) => (
+              <div key={idx} className="aspect-[2/3] animate-pulse rounded-xl bg-panel" />
+            ))}
           </div>
-        ) : shown.length === 0 ? (
+        ) : error ? (
+          <div className="grid place-items-center py-24 text-center">
+            <p role="alert" className="text-sm text-red">{error}</p>
+            <button onClick={() => setReloadTick((n) => n + 1)} className="mt-4 rounded-full bg-red px-6 py-2.5 text-sm font-semibold">Try again</button>
+          </div>
+        ) : results.length === 0 ? (
           <div className="grid place-items-center py-24 text-center">
             <SearchX className="h-12 w-12 text-dim" />
             <p className="mt-4 text-xl font-semibold">No titles match</p>
-            <p className="mt-2 max-w-sm text-sm text-dim">Try a different spelling, a narrator’s name, or clear the filters to see everything in {CATEGORY_LABEL[cat]}.</p>
-            <button onClick={() => { setG(''); setYear('any'); setCat('all'); onNav?.({ to: 'browse', category: 'all' }) }} className="mt-6 rounded-full bg-red px-6 py-2.5 text-sm font-semibold hover:bg-red-deep">Show all titles</button>
+            <p className="mt-2 max-w-sm text-sm text-dim">Try a different spelling, a narrator’s name, or clear the filters to see everything in {CATEGORY_LABEL[cat] ?? 'All Movies'}.</p>
+            <button onClick={() => { setG(''); setYear('any'); setCat('all'); setPage(1); onNav?.({ to: 'browse', category: 'all' }) }} className="mt-6 rounded-full bg-red px-6 py-2.5 text-sm font-semibold hover:bg-red-deep">Show all titles</button>
           </div>
         ) : (
           <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-            {shown.map((m) => <MovieCard key={m.id} movie={m} onNav={onNav} />)}
+            {results.map((m) => <MovieCard key={m.id} movie={m} onNav={onNav} />)}
           </div>
         )}
 
@@ -133,5 +173,3 @@ export const argTypes = {
   query: { control: 'text' },
   genre: { control: 'select', options: ['', 'Action', 'Drama', 'Comedy', 'Thriller', 'Sci-Fi'] },
 }
-
-const GENRES = ['Action', 'Drama', 'Comedy', 'Thriller', 'Sci-Fi', 'Crime', 'Adventure', 'History', 'Family', 'Horror', 'Romance']

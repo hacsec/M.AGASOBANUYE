@@ -1,17 +1,18 @@
-import 'dotenv/config'
+import dotenv from 'dotenv'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import mysql from 'mysql2/promise'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+dotenv.config({ path: path.resolve(here, '../.env') })
 const connection = await mysql.createConnection({
   host: process.env.DB_HOST,
   port: Number(process.env.DB_PORT || 3306),
   user: process.env.DB_USER,
   password: process.env.DB_PASSWORD || '',
   multipleStatements: false,
-  ssl: process.env.DB_SSL?.toLowerCase() !== 'false'
+  ssl: process.env.DB_SSL?.trim().toLowerCase() !== 'false'
     ? { minVersion: 'TLSv1.2', rejectUnauthorized: true }
     : undefined,
 })

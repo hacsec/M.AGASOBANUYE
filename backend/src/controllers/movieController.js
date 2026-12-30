@@ -375,14 +375,18 @@ export const deleteMovie = asyncHandler(async (req, res) => {
   await pool.execute('DELETE FROM movies WHERE id=?', [req.params.id])
   const cleanup = []
   if (assets.length) {
-    const cloudinary = getCloudinary()
-    const results = await Promise.allSettled(assets.map(([publicId, resourceType]) =>
-      cloudinary.uploader.destroy(publicId, { resource_type: resourceType, invalidate: true }),
-    ))
-    results.forEach((result) => {
-      if (result.status === 'rejected') cleanup.push(result.reason.message)
-      else if (!['ok', 'not found'].includes(result.value.result)) cleanup.push(`Cloudinary returned ${result.value.result}`)
-    })
+    try {
+      const cloudinary = getCloudinary()
+      const results = await Promise.allSettled(assets.map(([publicId, resourceType]) =>
+        cloudinary.uploader.destroy(publicId, { resource_type: resourceType, invalidate: true }),
+      ))
+      results.forEach((result) => {
+        if (result.status === 'rejected') cleanup.push(result.reason.message)
+        else if (!['ok', 'not found'].includes(result.value.result)) cleanup.push(`Cloudinary returned ${result.value.result}`)
+      })
+    } catch (error) {
+      cleanup.push(error?.message || 'Cloudinary cleanup skipped because media storage is not configured.')
+    }
   }
   res.json({ data: { id: req.params.id, deleted: true, cleanupWarnings: cleanup } })
 })
